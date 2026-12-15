@@ -85,6 +85,8 @@ jobs:
           IMAGE: ${{ steps.image.outputs.name }}
           VERSION: ${{ steps.image.outputs.version }}
         run: |
+          # build-push-action 的 load 只落地第一个 tag：本地补齐 sha tag 再推。
+          docker tag "$IMAGE:latest" "$IMAGE:$VERSION"
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
           echo "Published image: \`$IMAGE:latest\`" >> "$GITHUB_STEP_SUMMARY"
