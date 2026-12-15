@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1770" viewBox="0 0 1600 1770" role="img" aria-labelledby="title description">
+  <title id="title">报表组件数据槽位与双智能体协作流程</title>
+  <desc id="description">方案流程：用户在组件配置的展示设计会话描述需求，展示智能体同时生成组件和数据槽位，用户预览确认后切到数据设计会话，主动触发自动配置。数据智能体解析槽位并匹配目录，存在关键歧义则集中追问，否则自动试查、计算和映射。系统完成类型、单位、目标与版本校验，预览后由用户确认应用到共享报表新版本；两种设计均可多轮调整。当前原型尚未实现真实 LLM 和后端自动取数。</desc>
+  <defs>
+    <style>
+      text{font-family:'Microsoft YaHei','PingFang SC',sans-serif;letter-spacing:0;fill:#24354b}
+      .title{font-size:32px;font-weight:700}.subtitle{font-size:17px;fill:#607286}
+      .node-title{font-size:21px;font-weight:700}.body{font-size:17px;fill:#52667b}.small{font-size:15px;fill:#607286}
+      .mono{font-family:Consolas,'Microsoft YaHei',monospace;font-size:16px;fill:#36516c}
+      .flow{fill:none;stroke:#6d8195;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#arrow)}
+      .retry{fill:none;stroke:#c08632;stroke-width:2;stroke-dasharray:7 5;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#amberArrow)}
+      .loop{fill:none;stroke:#768a9d;stroke-width:2;stroke-dasharray:7 5;stroke-linejoin:round;marker-end:url(#arrow)}
+      .step{font-size:18px;font-weight:700;fill:white;text-anchor:middle}
+      .ui{fill:#f0f5ff;stroke:#9cb7df;stroke-width:1.5}.display{fill:#f0f0fd;stroke:#b0a7df;stroke-width:1.5}
+      .data{fill:#edf8f4;stroke:#8fc6b2;stroke-width:1.5}.system{fill:#f0f5f8;stroke:#a7bac9;stroke-width:1.5}
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#6d8195"/></marker>
+    <marker id="amberArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#c08632"/></marker>
+  </defs>
+  <rect width="1600" height="1770" fill="#f7f9fc"/>
+  <rect x="0" y="0" width="1600" height="173" fill="#ffffff"/>
+  <text x="60" y="65" class="title">报表组件数据槽位与双智能体协作流程</text>
+  <text x="60" y="102" class="subtitle">用户描述需求，智能体生成与对齐槽位；页面负责校验、预览和确认应用。</text>
+  <g transform="translate(60 135)">
+    <rect width="15" height="15" rx="3" fill="#648bc2"/><text x="24" y="13" class="small">用户 / 页面</text>
+    <rect x="160" width="15" height="15" rx="3" fill="#8978c4"/><text x="184" y="13" class="small">展示设计智能体</text>
+    <rect x="365" width="15" height="15" rx="3" fill="#459e80"/><text x="389" y="13" class="small">数据设计智能体</text>
+    <rect x="570" width="15" height="15" rx="3" fill="#7891a5"/><text x="594" y="13" class="small">确定性校验 / 版本管理</text>
+    <text x="1150" y="13" class="small">方案流程 · 非当前已实现能力</text>
+  </g>
+
+  <path d="M750 306 V350" class="flow"/>
+  <path d="M750 480 V524" class="flow"/>
+  <path d="M750 634 V678" class="flow"/>
+  <path d="M750 782 V820" class="flow"/>
+  <path d="M750 964 V1010" class="flow"/>
+  <text x="767" y="991" class="small">无歧义 / 已确认</text>
+  <path d="M580 892 H404" class="flow"/>
+  <text x="445" y="877" class="small">存在歧义</text>
+  <path d="M234 832 V730 H400" class="flow"/>
+  <text x="65" y="709" class="small">用户回复后继续当前数据草案</text>
+  <path d="M750 1126 V1170" class="flow"/>
+  <path d="M750 1286 V1330" class="flow"/>
+  <text x="767" y="1313" class="small">校验通过</text>
+  <path d="M400 1228 H350 V1068 H400" class="retry"/>
+  <text x="64" y="1192" class="small">失败、类型不匹配或版本过期</text>
+  <text x="64" y="1217" class="small">修正配置 / 重查 / 重新生成</text>
+  <path d="M750 1430 V1474" class="flow"/>
+  <path d="M1100 1380 H1134 V730 H1100" class="loop"/>
+  <text transform="translate(1124 1180) rotate(-90)" class="small">继续调整数据：保留草案，多轮修改并重新校验</text>
+  <path d="M1100 560 H1166 V414 H1100" class="loop"/>
+  <text x="946" y="506" class="small">调整展示</text>
+
+  <g>
+    <rect x="400" y="210" width="700" height="96" rx="8" class="ui"/>
+    <circle cx="433" cy="244" r="17" fill="#648bc2"/><text x="433" y="250" class="step">1</text>
+    <text x="463" y="250" class="node-title">组件配置 → 展示设计会话</text>
+    <text x="430" y="282" class="body">用户描述：设备总数、在线率、昨日温度趋势和运行总结。</text>
+  </g>
+  <g>
+    <rect x="400" y="350" width="700" height="130" rx="8" class="display"/>
+    <circle cx="433" cy="384" r="17" fill="#8978c4"/><text x="433" y="390" class="step">2</text>
+    <text x="463" y="390" class="node-title">展示智能体生成组件 + 数据槽位契约</text>
+    <text x="430" y="424" class="body">自动标记文本、指标项与图表目标；区分静态内容和动态数据。</text>
+    <text x="430" y="454" class="mono">deviceCount · onlineRate · temperatureTrend · operationSummary</text>
+  </g>
+  <g>
+    <rect x="400" y="524" width="700" height="110" rx="8" class="ui"/>
+    <circle cx="433" cy="558" r="17" fill="#648bc2"/><text x="433" y="564" class="step">3</text>
+    <text x="463" y="564" class="node-title">用户预览并确认展示草案</text>
+    <text x="430" y="598" class="body">应用到共享报表；组件与槽位一起保存，尚未绑定项标记待配置。</text>
+  </g>
+  <g>
+    <rect x="400" y="678" width="700" height="104" rx="8" class="data"/>
+    <circle cx="433" cy="712" r="17" fill="#459e80"/><text x="433" y="718" class="step">4</text>
+    <text x="463" y="718" class="node-title">数据配置 → 数据设计会话 → 自动配置数据</text>
+    <text x="430" y="752" class="body">读取槽位、目标 ID 与最新版本；匹配目录、对象、测点及统计口径。</text>
+  </g>
+  <path d="M750 820 L920 892 L750 964 L580 892 Z" fill="#fff7e7" stroke="#d7b67c" stroke-width="1.5"/>
+  <text x="750" y="887" class="node-title" text-anchor="middle">是否存在关键歧义？</text>
+  <text x="750" y="914" class="small" text-anchor="middle">范围、测点、时间或业务口径</text>
+  <g>
+    <rect x="64" y="832" width="340" height="120" rx="8" fill="#fff7e7" stroke="#d7b67c" stroke-width="1.5"/>
+    <text x="86" y="866" class="node-title">集中追问必要问题</text>
+    <text x="86" y="898" class="body">只确认缺失条件或候选差异，</text>
+    <text x="86" y="926" class="body">不要求用户逐字段手工填写。</text>
+  </g>
+  <g>
+    <rect x="400" y="1010" width="700" height="116" rx="8" class="data"/>
+    <circle cx="433" cy="1044" r="17" fill="#459e80"/><text x="433" y="1050" class="step">5</text>
+    <text x="463" y="1050" class="node-title">自动试查、计算并建立映射草案</text>
+    <text x="430" y="1084" class="body">合并可共享查询；按返回 Schema 映射字段，修正不匹配的配置。</text>
+    <text x="430" y="1110" class="small">运行总结必须引用已查询数据；不编造指标、不执行任意 SQL / 脚本。</text>
+  </g>
+  <g>
+    <rect x="400" y="1170" width="700" height="116" rx="8" class="system"/>
+    <circle cx="433" cy="1204" r="17" fill="#7891a5"/><text x="433" y="1210" class="step">6</text>
+    <text x="463" y="1210" class="node-title">系统执行确定性对账与校验</text>
+    <text x="430" y="1244" class="body">检查槽位 ID、类型、单位、维度、目标引用、权限与基线版本。</text>
+    <text x="430" y="1270" class="small">缺失数据、失效绑定和统计歧义不能由智能体一句“成功”跳过。</text>
+  </g>
+  <g>
+    <rect x="400" y="1330" width="700" height="100" rx="8" class="ui"/>
+    <circle cx="433" cy="1364" r="17" fill="#648bc2"/><text x="433" y="1370" class="step">7</text>
+    <text x="463" y="1370" class="node-title">展示数据预览与口径摘要</text>
+    <text x="430" y="1404" class="body">例如：4 个槽位已匹配、复用 2 项查询；可定位目标、继续调整。</text>
+  </g>
+  <g>
+    <rect x="400" y="1474" width="700" height="104" rx="8" class="system"/>
+    <circle cx="433" cy="1508" r="17" fill="#7891a5"/><text x="433" y="1514" class="step">8</text>
+    <text x="463" y="1514" class="node-title">用户确认应用 → 生成共享报表新版本</text>
+    <text x="430" y="1548" class="body">保存数据绑定与口径；保留展示样式，记录消息、草案与版本关联。</text>
+  </g>
+
+  <g>
+    <rect x="1210" y="350" width="330" height="284" rx="8" fill="#ffffff" stroke="#dce4ec"/>
+    <rect x="1210" y="350" width="5" height="284" fill="#8978c4"/>
+    <text x="1235" y="386" class="node-title">槽位契约</text>
+    <text x="1235" y="423" class="body">稳定槽位 ID + 业务含义</text>
+    <text x="1235" y="454" class="body">数值 / 集合类型、单位与格式</text>
+    <text x="1235" y="485" class="body">子组件 / 指标项 / 文本块 ID</text>
+    <text x="1235" y="516" class="body">分类、系列、数值等数据角色</text>
+    <text x="1235" y="561" class="mono">{{slots.deviceCount}}</text>
+    <text x="1235" y="598" class="small">改名或重排不依赖数组下标。</text>
+  </g>
+  <g>
+    <rect x="1210" y="678" width="330" height="286" rx="8" fill="#ffffff" stroke="#dce4ec"/>
+    <rect x="1210" y="678" width="5" height="286" fill="#459e80"/>
+    <text x="1235" y="714" class="node-title">数据智能体接续内容</text>
+    <text x="1235" y="753" class="body">输入：槽位契约 + 数据目录</text>
+    <text x="1235" y="784" class="body">目标结构、现有绑定与用户约束</text>
+    <line x1="1235" y1="806" x2="1515" y2="806" stroke="#e0e7ee"/>
+    <text x="1235" y="842" class="body">输出：数据输入 + 查询条件</text>
+    <text x="1235" y="873" class="body">受控计算 + 槽位映射 + 依据</text>
+    <text x="1235" y="922" class="small">传结构化需求，不复制完整聊天。</text>
+  </g>
+  <g>
+    <rect x="1210" y="1050" width="330" height="354" rx="8" fill="#ffffff" stroke="#dce4ec"/>
+    <rect x="1210" y="1050" width="5" height="354" fill="#7891a5"/>
+    <text x="1235" y="1086" class="node-title">职责与多轮边界</text>
+    <text x="1235" y="1126" class="body">展示会话：布局、样式与槽位</text>
+    <text x="1235" y="1157" class="body">数据会话：查询、计算与映射</text>
+    <text x="1235" y="1202" class="body">两条独立会话，一份共享草稿</text>
+    <text x="1235" y="1233" class="body">切换页签不会自动执行查询</text>
+    <text x="1235" y="1278" class="body">只改样式：保留现有数据绑定</text>
+    <text x="1235" y="1309" class="body">修改口径：重查并重新校验</text>
+    <text x="1235" y="1354" class="body">版本过期：重新生成，不覆盖</text>
+    <text x="1235" y="1385" class="small">所有应用都需要用户明确确认。</text>
+  </g>
+  <line x1="60" y1="1630" x2="1540" y2="1630" stroke="#d9e3ec"/>
+  <text x="60" y="1667" font-size="18" font-weight="700">交互原则：自动生成与对齐为主，人工只处理歧义、预览和确认。</text>
+  <text x="60" y="1702" class="small">展示多轮可返回步骤 2；数据多轮返回步骤 4。同一基线上的草案连续修订，确认应用后才形成报表新版本。</text>
+  <text x="60" y="1732" class="small">实施边界：本图描述拟实现协作方案；当前原型仍为离线规则与样例数据，真实能力需接入 LLM、目录元数据及受控取数工具。</text>
+</svg>

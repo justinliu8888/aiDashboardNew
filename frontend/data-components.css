@@ -1,0 +1,19 @@
+.component-content:has(>.metric-cards),.component-content:has(>.configured-table){display:flex;flex-direction:column;overflow:hidden}
+.component-content:has(>.metric-cards)>.section-title,.component-content:has(>.configured-table)>.section-title,.component-content>.example-caption{flex:none}
+.metric-cards{display:grid;align-content:start;flex:1;min-height:0;min-width:0;overflow:auto;padding:1px}
+.metric-cards .metric-card{min-width:0;margin:0;border:1px solid var(--report-border,#2a417a);border-radius:6px;background:transparent;box-shadow:var(--report-shadow,none);overflow-wrap:anywhere}
+.metric-label{font-size:12px;color:#9fb7f5;line-height:1.5}.metric-value{font-size:22px;color:#fff;font-weight:600;line-height:1.4;margin-top:6px;overflow-wrap:anywhere}.metric-unit{font-size:11px;color:#9fb7f5;line-height:1.5;margin-top:3px}.metric-description{font-size:11px;color:#9fb7f5;line-height:1.5;margin-top:6px}
+.configured-table{flex:1;min-height:0;min-width:0;overflow:auto}
+.configured-table .data-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px;line-height:1.5;white-space:normal}
+.data-table th,.data-table td{font:inherit;color:#c5d4fb;height:auto;border:1px solid #354d8b;padding:9px 10px;overflow-wrap:anywhere}
+.data-table th{background:transparent;font-weight:600;position:sticky;top:0;z-index:1}
+.data-table[data-density=compact] th,.data-table[data-density=compact] td{padding:6px 8px;min-height:28px}
+.data-table[data-density=comfortable] th,.data-table[data-density=comfortable] td{padding:14px 12px}
+.data-table[data-striped=false] tbody tr:nth-child(even) td{background:transparent}
+.data-table[data-striped=true] tbody tr:nth-child(even) td{background:transparent}
+.data-table[data-striped=true] tbody tr:nth-child(even){opacity:.88}
+.data-table[data-bordered=false],.data-table[data-bordered=false] th,.data-table[data-bordered=false] td{border:0}
+.data-table .table-row-number{text-align:center;color:#9fb7f5}
+.data-table-empty{padding:16px!important;text-align:center!important;color:#9fb7f5}
+.data-config-error{color:var(--red);font-size:12px;overflow-wrap:anywhere}
+.component-json-preview .metric-cards,.component-json-preview .configured-table{max-height:400px}

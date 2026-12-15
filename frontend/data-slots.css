@@ -1,0 +1,32 @@
+.slot-inspector{border-top:1px solid var(--border);padding-top:12px;margin-top:14px;font-size:11px}
+.slot-inspector h3{font-size:12px}.slot-inspector>.btn{margin-top:10px}
+.slot-summary{padding:6px 0}.slot-summary strong,.slot-summary small{display:block;overflow-wrap:anywhere;font-size:11px}
+.slot-dialog{width:min(1080px,calc(100vw - 40px));max-width:100%;max-height:92dvh;display:flex;flex-direction:column;overflow:hidden}
+.slot-dialog #modal-body{min-height:0;overflow:auto}.slot-dialog .modal-head,.slot-dialog #modal-actions{flex:none}
+.slot-editor-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px}
+#slot-editor-list{border-right:1px solid var(--border);padding-right:16px;min-width:0}
+.slot-editor-layout h3{font-size:13px;margin-bottom:14px;overflow-wrap:anywhere}
+.slot-editor-tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:15px}
+.slot-editor-tools .slot-agent-action{border-color:#6f9aff;color:#e1ebff;background:#294583;padding:4px 9px 4px 5px;gap:6px;min-height:32px}
+.slot-agent-action .agent-mark{width:22px;height:22px;border-radius:4px;background:var(--brand);color:#fff;flex:none}
+.slot-agent-action .agent-mark svg{width:14px;height:14px}
+.slot-editor-tools .slot-agent-action:hover{border-color:#a9c2ff;background:#33559c;filter:none}
+.slot-list-item{display:block;width:100%;text-align:left;border:0;border-left:2px solid transparent;background:none;padding:10px;color:var(--sub);margin-bottom:5px}
+.slot-list-item strong,.slot-list-item small{display:block;font-size:11px;overflow-wrap:anywhere;line-height:1.9}
+.slot-list-item.active{border-left-color:var(--green);background:var(--muted);color:var(--text)}
+.slot-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#slot-editor-form{min-width:0}
+#slot-editor-form label{display:grid;gap:5px;font-size:11px;color:var(--sub);min-width:0}
+#slot-editor-form input,#slot-editor-form select,#slot-editor-form textarea{font-size:12px;width:100%;min-width:0;padding:8px}
+#slot-editor-form .slot-checkbox{display:flex;align-items:center;gap:7px}
+#slot-editor-form .slot-checkbox input{width:15px;height:15px;accent-color:var(--brand)}
+.slot-wide{grid-column:1/-1}
+.slot-reference-section{border-top:1px solid var(--border);padding-top:16px;margin-top:16px}
+.slot-reference-section>.row{flex-wrap:wrap;margin:10px 0}
+.slot-reference-list{margin:12px 0}.slot-reference-list>div{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:8px 0;font-size:11px;overflow-wrap:anywhere}
+.slot-reference-list .icon{flex:none;width:28px;height:28px;padding:6px}
+.binding-target small{display:block;color:var(--sub);font-size:10px;margin-top:4px}
+.text-slot-insert{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.text-slot-insert select{min-width:0;max-width:100%;font-size:11px;flex:1}
+.text-slot-insert .btn{font-size:11px}
+@media(max-width:700px){.slot-editor-layout{grid-template-columns:minmax(0,1fr)}#slot-editor-list{border-right:0;border-bottom:1px solid var(--border);padding:0 0 12px;max-height:220px;overflow:auto}.slot-form-grid{grid-template-columns:minmax(0,1fr)}.slot-dialog #modal-body{padding:12px}.slot-dialog .modal-head,.slot-dialog #modal-actions{padding:12px}}

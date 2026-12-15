@@ -1,0 +1,512 @@
+{
+  "grid": {
+    "columns": 12,
+    "rows": 1,
+    "gap": 0
+  },
+  "padding": 0,
+  "overflow": "clip",
+  "items": [
+    {
+      "id": "network-summary-visual",
+      "title": "全网信息统计",
+      "type": "donut",
+      "showTitle": false,
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 1
+      },
+      "options": {
+        "animation": false,
+        "backgroundColor": "#081e32",
+        "tooltip": {
+          "show": false
+        },
+        "graphic": [
+          {
+            "type": "group",
+            "left": 7,
+            "top": 8,
+            "children": [
+              {
+                "type": "rect",
+                "shape": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 2,
+                  "height": 10
+                },
+                "style": {
+                  "fill": "#83cdec"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 6,
+                  "y": 5,
+                  "text": "全网信息统计",
+                  "fill": "#86bed4",
+                  "font": "9px \"Microsoft YaHei\", sans-serif",
+                  "verticalAlign": "middle"
+                }
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "left": "6.8%",
+            "top": "25.5%",
+            "children": [
+              {
+                "type": "circle",
+                "shape": {
+                  "cx": 24,
+                  "cy": 24,
+                  "r": 24.5
+                },
+                "style": {
+                  "fill": "#14b9bb"
+                }
+              },
+              {
+                "type": "rect",
+                "shape": {
+                  "x": 14,
+                  "y": 13,
+                  "width": 20,
+                  "height": 17,
+                  "r": 1.5
+                },
+                "style": {
+                  "fill": "transparent",
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 14,
+                  "y1": 25,
+                  "x2": 34,
+                  "y2": 25
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 22,
+                  "y1": 30,
+                  "x2": 22,
+                  "y2": 34
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 26,
+                  "y1": 30,
+                  "x2": 26,
+                  "y2": 34
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 19,
+                  "y1": 34,
+                  "x2": 29,
+                  "y2": 34
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 65,
+                  "text": "设备总数",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#e6edf3",
+                  "font": "7px \"Microsoft YaHei\", sans-serif"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 83,
+                  "text": "95",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#20d0eb",
+                  "font": "18px Arial, sans-serif"
+                }
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "left": "37.4%",
+            "top": "25.5%",
+            "children": [
+              {
+                "type": "circle",
+                "shape": {
+                  "cx": 24,
+                  "cy": 24,
+                  "r": 24.5
+                },
+                "style": {
+                  "fill": "#b4d65f"
+                }
+              },
+              {
+                "type": "circle",
+                "shape": {
+                  "cx": 24,
+                  "cy": 23,
+                  "r": 6
+                },
+                "style": {
+                  "fill": "transparent",
+                  "stroke": "#f4ffde",
+                  "lineWidth": 1.4
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 33,
+                  "y1": 23,
+                  "x2": 36,
+                  "y2": 23
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 30.36396103067893,
+                  "y1": 29.36396103067893,
+                  "x2": 32.48528137423857,
+                  "y2": 31.485281374238568
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 24,
+                  "y1": 32,
+                  "x2": 24,
+                  "y2": 35
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 17.63603896932107,
+                  "y1": 29.36396103067893,
+                  "x2": 15.51471862576143,
+                  "y2": 31.48528137423857
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 15,
+                  "y1": 23,
+                  "x2": 12,
+                  "y2": 23
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 17.63603896932107,
+                  "y1": 16.63603896932107,
+                  "x2": 15.514718625761429,
+                  "y2": 14.51471862576143
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 24,
+                  "y1": 14,
+                  "x2": 23.999999999999996,
+                  "y2": 11
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 30.363961030678926,
+                  "y1": 16.63603896932107,
+                  "x2": 32.48528137423857,
+                  "y2": 14.514718625761429
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 65,
+                  "text": "监控点数",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#e6edf3",
+                  "font": "7px \"Microsoft YaHei\", sans-serif"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 83,
+                  "text": "2134",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#b6dc55",
+                  "font": "18px Arial, sans-serif"
+                }
+              }
+            ]
+          },
+          {
+            "type": "group",
+            "left": "67.9%",
+            "top": "25.5%",
+            "children": [
+              {
+                "type": "circle",
+                "shape": {
+                  "cx": 24,
+                  "cy": 24,
+                  "r": 24.5
+                },
+                "style": {
+                  "fill": "#ff5a5c"
+                }
+              },
+              {
+                "type": "rect",
+                "shape": {
+                  "x": 18,
+                  "y": 16,
+                  "width": 13,
+                  "height": 18,
+                  "r": 6
+                },
+                "style": {
+                  "fill": "transparent",
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 13,
+                  "y1": 34,
+                  "x2": 36,
+                  "y2": 34
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 22,
+                  "y1": 21,
+                  "x2": 22,
+                  "y2": 28
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 24,
+                  "y1": 10,
+                  "x2": 24,
+                  "y2": 12
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 13,
+                  "y1": 13,
+                  "x2": 15,
+                  "y2": 15
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 34,
+                  "y1": 13,
+                  "x2": 32,
+                  "y2": 15
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 12,
+                  "y1": 22,
+                  "x2": 14,
+                  "y2": 22
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "line",
+                "shape": {
+                  "x1": 35,
+                  "y1": 22,
+                  "x2": 37,
+                  "y2": 22
+                },
+                "style": {
+                  "stroke": "#e8ffff",
+                  "lineWidth": 1.4,
+                  "lineCap": "round"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 65,
+                  "text": "告警数",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#e6edf3",
+                  "font": "7px \"Microsoft YaHei\", sans-serif"
+                }
+              },
+              {
+                "type": "text",
+                "style": {
+                  "x": 24,
+                  "y": 83,
+                  "text": "23",
+                  "textAlign": "center",
+                  "verticalAlign": "middle",
+                  "fill": "#ff525a",
+                  "font": "18px Arial, sans-serif"
+                }
+              }
+            ]
+          }
+        ],
+        "series": [
+          {
+            "type": "pie",
+            "silent": true,
+            "radius": 0,
+            "showEmptyCircle": false,
+            "data": [],
+            "label": {
+              "show": false
+            },
+            "emphasis": {
+              "disabled": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

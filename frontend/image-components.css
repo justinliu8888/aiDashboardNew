@@ -1,0 +1,18 @@
+.component-content:has(>.report-image){display:flex;flex-direction:column;overflow:hidden}
+.component-content:has(>.report-image)>.section-title{flex:none}
+.report-image{position:relative;display:grid;place-items:center;flex:1;min-width:0;min-height:80px;width:100%;height:100%;overflow:hidden;color:var(--report-dim);user-select:none}
+.report-image>img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.report-image svg{width:48px;height:48px;stroke-width:1.5}.image-placeholder{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:12px;text-align:center;padding:12px;overflow-wrap:anywhere}
+.image-config-error{font-size:12px;color:var(--red);overflow-wrap:anywhere}
+.custom-item-content>.report-image{flex:1;height:auto}
+.component-json-preview #component-code-preview>.paper-component:has(>.report-image){height:320px;display:flex;flex-direction:column}
+.modal.image-dialog{width:min(1060px,calc(100vw - 40px))}
+.image-editor-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.image-editor-fields{display:grid;gap:14px;min-width:0}.image-editor-fields label{display:grid;gap:6px;font-size:12px;color:var(--sub)}
+.image-editor-fields input,.image-editor-fields select{min-width:0;width:100%}.image-editor-fields input[type=range]{padding:0;accent-color:var(--brand)}
+.image-editor-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.image-editor-resource-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.image-editor-resource-actions small{overflow-wrap:anywhere}.image-editor-preview{padding:14px;min-width:0;border:1px solid var(--border);background:#10193b;border-radius:4px}
+.image-editor-preview.report-result{width:100%;margin:0}.image-editor-preview h3{font-size:13px;margin-bottom:12px}#image-editor-preview{height:300px;min-width:0;background:#131f4a}
+#image-editor-error{font-size:12px;color:var(--red);min-height:20px;margin-top:12px;overflow-wrap:anywhere}
+.image-editor-target{display:grid;gap:6px;font-size:12px;color:var(--sub);margin-bottom:16px}.image-editor-target select{width:100%;min-width:0}
+@media(max-width:700px){.image-editor-content{grid-template-columns:minmax(0,1fr)}#image-editor-preview{height:220px}.image-editor-pair{gap:10px}}

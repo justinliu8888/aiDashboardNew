@@ -1,0 +1,482 @@
+{
+  "id": "device-status-overview",
+  "title": "设备状态统计",
+  "type": "custom",
+  "showTitle": false,
+  "layout": {
+    "x": 0,
+    "y": 0,
+    "w": 2,
+    "h": 1
+  },
+  "custom": {
+    "grid": {
+      "columns": 12,
+      "rows": 1,
+      "gap": 0
+    },
+    "padding": 0,
+    "overflow": "clip",
+    "items": [
+      {
+        "id": "status-visual",
+        "title": "设备状态分布与明细",
+        "type": "donut",
+        "showTitle": false,
+        "layout": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 1
+        },
+        "options": {
+          "animation": false,
+          "backgroundColor": "#0c2b43",
+          "textStyle": {
+            "fontFamily": "Microsoft YaHei, sans-serif"
+          },
+          "tooltip": {
+            "show": false
+          },
+          "title": {
+            "text": "95",
+            "subtext": "设备",
+            "left": "30%",
+            "top": "42%",
+            "textAlign": "center",
+            "itemGap": 0,
+            "padding": 0,
+            "textStyle": {
+              "color": "#f3fbff",
+              "fontSize": 20,
+              "fontWeight": "bold",
+              "lineHeight": 22
+            },
+            "subtextStyle": {
+              "color": "#d8eaf6",
+              "fontSize": 10,
+              "lineHeight": 12
+            }
+          },
+          "graphic": [
+            {
+              "type": "group",
+              "right": "12%",
+              "top": "19%",
+              "children": [
+                {
+                  "type": "text",
+                  "style": {
+                    "x": 0,
+                    "y": 0,
+                    "text": "设备总数：95",
+                    "fill": "#e6f3ff",
+                    "font": "11px \"Microsoft YaHei\", sans-serif"
+                  }
+                },
+                {
+                  "type": "group",
+                  "x": 0,
+                  "y": 19,
+                  "children": [
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 0,
+                        "x2": 98,
+                        "y2": 0
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 26,
+                        "x2": 98,
+                        "y2": 26
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 52,
+                        "x2": 98,
+                        "y2": 52
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 78,
+                        "x2": 98,
+                        "y2": 78
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 104,
+                        "x2": 98,
+                        "y2": 104
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 130,
+                        "x2": 98,
+                        "y2": 130
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 0,
+                        "y1": 0,
+                        "x2": 0,
+                        "y2": 130
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 24,
+                        "y1": 0,
+                        "x2": 24,
+                        "y2": 130
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "line",
+                      "shape": {
+                        "x1": 98,
+                        "y1": 0,
+                        "x2": 98,
+                        "y2": 130
+                      },
+                      "style": {
+                        "stroke": "#8a9caa",
+                        "lineWidth": 0.7
+                      }
+                    },
+                    {
+                      "type": "rect",
+                      "shape": {
+                        "x": 4,
+                        "y": 10,
+                        "width": 6,
+                        "height": 6
+                      },
+                      "style": {
+                        "fill": "#c3ff63"
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "style": {
+                        "x": 28,
+                        "y": 13,
+                        "text": "正常：74",
+                        "fill": "#e6f3ff",
+                        "font": "11px \"Microsoft YaHei\", sans-serif",
+                        "verticalAlign": "middle"
+                      }
+                    },
+                    {
+                      "type": "rect",
+                      "shape": {
+                        "x": 4,
+                        "y": 36,
+                        "width": 6,
+                        "height": 6
+                      },
+                      "style": {
+                        "fill": "#ff5158"
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "style": {
+                        "x": 28,
+                        "y": 39,
+                        "text": "故障：13",
+                        "fill": "#e6f3ff",
+                        "font": "11px \"Microsoft YaHei\", sans-serif",
+                        "verticalAlign": "middle"
+                      }
+                    },
+                    {
+                      "type": "rect",
+                      "shape": {
+                        "x": 4,
+                        "y": 62,
+                        "width": 6,
+                        "height": 6
+                      },
+                      "style": {
+                        "fill": "#ffdb77"
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "style": {
+                        "x": 28,
+                        "y": 65,
+                        "text": "危险：3",
+                        "fill": "#e6f3ff",
+                        "font": "11px \"Microsoft YaHei\", sans-serif",
+                        "verticalAlign": "middle"
+                      }
+                    },
+                    {
+                      "type": "rect",
+                      "shape": {
+                        "x": 4,
+                        "y": 88,
+                        "width": 6,
+                        "height": 6
+                      },
+                      "style": {
+                        "fill": "#d4e0e7"
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "style": {
+                        "x": 28,
+                        "y": 91,
+                        "text": "未知：5",
+                        "fill": "#e6f3ff",
+                        "font": "11px \"Microsoft YaHei\", sans-serif",
+                        "verticalAlign": "middle"
+                      }
+                    },
+                    {
+                      "type": "rect",
+                      "shape": {
+                        "x": 4,
+                        "y": 114,
+                        "width": 6,
+                        "height": 6
+                      },
+                      "style": {
+                        "fill": "#07111b"
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "style": {
+                        "x": 28,
+                        "y": 117,
+                        "text": "禁止：0",
+                        "fill": "#e6f3ff",
+                        "font": "11px \"Microsoft YaHei\", sans-serif",
+                        "verticalAlign": "middle"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "series": [
+            {
+              "name": "设备状态外环",
+              "type": "pie",
+              "silent": true,
+              "center": [
+                "30%",
+                "50%"
+              ],
+              "radius": [
+                "54%",
+                "61%"
+              ],
+              "startAngle": 90,
+              "clockwise": true,
+              "minAngle": 0,
+              "avoidLabelOverlap": true,
+              "label": {
+                "show": true,
+                "position": "outside",
+                "fontSize": 9,
+                "formatter": "{b}：{c} 个",
+                "color": "inherit",
+                "distanceToLabelLine": 2
+              },
+              "labelLine": {
+                "show": true,
+                "length": 8,
+                "length2": 10,
+                "lineStyle": {
+                  "color": "#8699a5",
+                  "width": 0.7
+                }
+              },
+              "emphasis": {
+                "disabled": true
+              },
+              "itemStyle": {
+                "borderWidth": 0
+              },
+              "data": [
+                {
+                  "name": "正常",
+                  "value": 74,
+                  "itemStyle": {
+                    "color": "#c3ff63"
+                  },
+                  "label": {
+                    "show": true
+                  }
+                },
+                {
+                  "name": "故障",
+                  "value": 13,
+                  "itemStyle": {
+                    "color": "#ff5158"
+                  },
+                  "label": {
+                    "show": true
+                  }
+                },
+                {
+                  "name": "危险",
+                  "value": 3,
+                  "itemStyle": {
+                    "color": "#ffdb77"
+                  },
+                  "label": {
+                    "show": true
+                  }
+                },
+                {
+                  "name": "未知",
+                  "value": 5,
+                  "itemStyle": {
+                    "color": "#d4e0e7"
+                  },
+                  "label": {
+                    "show": true
+                  }
+                },
+                {
+                  "name": "禁止",
+                  "value": 0,
+                  "itemStyle": {
+                    "color": "#07111b"
+                  },
+                  "label": {
+                    "show": false
+                  }
+                }
+              ]
+            },
+            {
+              "name": "设备状态内环",
+              "type": "pie",
+              "silent": true,
+              "center": [
+                "30%",
+                "50%"
+              ],
+              "radius": [
+                "36%",
+                "51.5%"
+              ],
+              "startAngle": 90,
+              "clockwise": true,
+              "minAngle": 0,
+              "label": {
+                "show": false
+              },
+              "labelLine": {
+                "show": false
+              },
+              "emphasis": {
+                "disabled": true
+              },
+              "itemStyle": {
+                "borderWidth": 0
+              },
+              "data": [
+                {
+                  "name": "正常",
+                  "value": 74,
+                  "itemStyle": {
+                    "color": "#c3ff63"
+                  }
+                },
+                {
+                  "name": "故障",
+                  "value": 13,
+                  "itemStyle": {
+                    "color": "#ff5158"
+                  }
+                },
+                {
+                  "name": "危险",
+                  "value": 3,
+                  "itemStyle": {
+                    "color": "#ffdb77"
+                  }
+                },
+                {
+                  "name": "未知",
+                  "value": 5,
+                  "itemStyle": {
+                    "color": "#d4e0e7"
+                  }
+                },
+                {
+                  "name": "禁止",
+                  "value": 0,
+                  "itemStyle": {
+                    "color": "#07111b"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

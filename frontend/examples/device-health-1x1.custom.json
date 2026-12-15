@@ -1,0 +1,168 @@
+{
+  "id": "device-health-card",
+  "title": "设备健康度",
+  "type": "custom",
+  "showTitle": false,
+  "layout": {
+    "x": 0,
+    "y": 0,
+    "w": 1,
+    "h": 1
+  },
+  "custom": {
+    "grid": {
+      "columns": 12,
+      "rows": 1,
+      "gap": 0
+    },
+    "padding": 0,
+    "overflow": "clip",
+    "items": [
+      {
+        "id": "health-bars",
+        "title": "健康度条形图",
+        "type": "bar-horizontal",
+        "showTitle": false,
+        "layout": {
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 1
+        },
+        "options": {
+          "animation": false,
+          "textStyle": {
+            "fontFamily": "Microsoft YaHei, sans-serif"
+          },
+          "tooltip": {
+            "show": false
+          },
+          "grid": {
+            "left": 48,
+            "right": 30,
+            "top": 50,
+            "bottom": 18
+          },
+          "xAxis": {
+            "type": "value",
+            "min": 0,
+            "max": 100,
+            "splitNumber": 2,
+            "axisLine": {
+              "show": false
+            },
+            "axisTick": {
+              "show": false
+            },
+            "axisLabel": {
+              "color": "#8b9ed8",
+              "fontSize": 9
+            },
+            "splitLine": {
+              "lineStyle": {
+                "color": "#2a417a",
+                "type": "dashed"
+              }
+            }
+          },
+          "yAxis": {
+            "type": "category",
+            "inverse": true,
+            "data": [
+              "冷水机组",
+              "水泵",
+              "风机"
+            ],
+            "axisLine": {
+              "show": false
+            },
+            "axisTick": {
+              "show": false
+            },
+            "axisLabel": {
+              "color": "#c5d4fb",
+              "fontSize": 10,
+              "margin": 6
+            }
+          },
+          "graphic": [
+            {
+              "id": "health-title-image",
+              "type": "image",
+              "left": "center",
+              "top": 0,
+              "z": 10,
+              "silent": true,
+              "style": {
+                "image": "assets/device-health-title-background.png",
+                "width": 160,
+                "height": 40
+              }
+            },
+            {
+              "id": "health-title-text",
+              "type": "text",
+              "left": "center",
+              "top": 13,
+              "z": 11,
+              "silent": true,
+              "style": {
+                "text": "设备健康度",
+                "fill": "#173d54",
+                "font": "bold 14px \"Microsoft YaHei\", sans-serif"
+              }
+            }
+          ],
+          "series": [
+            {
+              "name": "健康度",
+              "type": "bar",
+              "barMaxWidth": 10,
+              "showBackground": true,
+              "backgroundStyle": {
+                "color": "#22366c",
+                "borderRadius": 3
+              },
+              "itemStyle": {
+                "borderRadius": [
+                  0,
+                  3,
+                  3,
+                  0
+                ]
+              },
+              "label": {
+                "show": true,
+                "position": "right",
+                "formatter": "{c}%",
+                "color": "#e6f3ff",
+                "fontSize": 10,
+                "distance": 4
+              },
+              "data": [
+                {
+                  "value": 96,
+                  "itemStyle": {
+                    "color": "#39d7af"
+                  }
+                },
+                {
+                  "value": 91,
+                  "itemStyle": {
+                    "color": "#48c3ec"
+                  }
+                },
+                {
+                  "value": 84,
+                  "itemStyle": {
+                    "color": "#67a3ff"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

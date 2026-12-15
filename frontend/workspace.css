@@ -1,0 +1,111 @@
+/* The editor owns the viewport; only its content regions scroll. */
+body.design-view{height:100dvh;overflow:hidden}
+.design-view main{height:100dvh;display:flex;flex-direction:column;min-height:0}
+.design-view .header{flex:none}
+.design-view #content{display:flex;flex-direction:column;flex:1;min-height:0;padding:16px 20px 10px;overflow:hidden}
+.design-view .workbar,.design-view .work-footer{flex:none}
+.design-view .workbar{margin-bottom:12px}
+.design-view .workbar h2{font-size:16px;overflow-wrap:anywhere}
+.design-view .workspace{
+ --component-rail-width:180px;
+ --sidebar-default:320px;
+ --sidebar-min:260px;
+ --canvas-min:220px;
+ --splitter-size:10px;
+ --sidebar-max:max(var(--sidebar-min),min(720px,calc(100% - var(--component-rail-width) - var(--splitter-size) - var(--canvas-min))));
+ display:grid;
+ grid-template-columns:var(--component-rail-width) minmax(0,1fr) var(--splitter-size) clamp(var(--sidebar-min),var(--report-panel-sidebar,var(--sidebar-default)),var(--sidebar-max));
+ flex:1;min-height:0;overflow:hidden;
+}
+.workspace-splitter{
+ display:grid;place-items:center;min-width:0;min-height:0;
+ background:var(--canvas);touch-action:none;user-select:none;
+}
+.workspace-splitter[aria-orientation="vertical"]{cursor:col-resize}
+.workspace-splitter[aria-orientation="horizontal"]{cursor:row-resize}
+.workspace-splitter::before{content:"";border-radius:4px;background:#7288bf;pointer-events:none}
+.workspace-splitter[aria-orientation="vertical"]::before{width:3px;height:28px}
+.workspace-splitter[aria-orientation="horizontal"]::before{width:28px;height:3px}
+.workspace-splitter:hover,.workspace-splitter:focus-visible,.workspace-splitter.is-dragging{
+ background:var(--muted);outline:1px solid var(--brand);outline-offset:-1px;
+}
+.workspace-splitter:hover::before,.workspace-splitter:focus-visible::before,.workspace-splitter.is-dragging::before{background:#b7cbff}
+.design-view .component-rail{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:14px 12px}
+.design-view .component-rail>.rail-heading{flex:none;margin:0 0 12px}
+.design-view .component-rail>.rail-heading:last-of-type{margin:14px 0 8px}
+.design-view .component-list{display:block;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:1px}
+.component-entry{display:flex;align-items:center;gap:4px;margin-bottom:8px;border:1px solid var(--border);border-radius:4px;background:var(--muted);min-width:0}
+.component-entry.active{border-color:var(--brand);box-shadow:inset 3px 0 0 var(--brand);background:#29458f}
+.component-list .component-entry .component-choice{flex:1;min-width:0;width:auto;border:0;background:none;box-shadow:none;padding:10px 6px 10px 10px;font-size:12px}
+.component-entry .component-delete{flex:none;width:28px;height:28px;border:0;background:none;color:#a9bfe9;margin-right:4px;padding:6px}
+.component-entry .component-delete svg{width:15px;height:15px}
+.component-entry .component-delete:hover:not(:disabled){background:#ff859322;color:var(--red)}
+.design-view .preview-host{min-width:0;min-height:0;width:auto;max-width:none;overflow:auto;overscroll-behavior:contain;padding:14px}
+.design-view .preview-caption{position:sticky;top:-14px;z-index:4;background:#10193b;padding:8px 0;margin:-8px 0 10px;min-height:28px}
+.design-inspector{display:grid;grid-template-rows:clamp(min(110px,22%),var(--report-panel-configuration,32%),max(35%,calc(100% - 310px))) var(--splitter-size) minmax(0,1fr);min-width:0;min-height:0;overflow:hidden}
+.design-inspector:has(.properties-body[hidden]){grid-template-rows:auto minmax(0,1fr)}
+.design-inspector:has(.properties-body[hidden])>[data-panel-resize="configuration"]{display:none}
+.component-properties{display:flex;flex-direction:column;min-height:0;overflow:hidden;border-bottom:1px solid var(--border)}
+.component-properties>h3{font-size:13px;padding:12px 14px;border-bottom:1px solid var(--border);flex:none}
+.properties-body{min-height:0;overflow:auto;padding:12px 14px;overscroll-behavior:contain;flex:1}
+.properties-empty{font-size:12px;color:var(--sub);padding:18px 0;text-align:center}
+.component-properties .property-strip{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0;margin:0;border:0;background:none;border-radius:0}
+.component-properties .property-strip label{display:grid;gap:5px;font-size:11px;min-width:0;color:var(--sub)}
+.component-properties .property-strip input,.component-properties .property-strip select{width:100%;min-width:0;padding:7px 8px;font-size:12px}
+.component-properties .property-strip>.row{grid-column:1/-1;justify-content:flex-end}
+#property-form .component-visibility-options{grid-column:1/-1;display:flex;gap:10px 18px;flex-wrap:wrap}
+#property-form .component-title-visibility,#property-form .component-frame-visibility{display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:7px}
+#property-form .component-title-visibility input,#property-form .component-frame-visibility input{width:16px;height:16px;padding:0;margin:0;flex:0 0 16px;accent-color:var(--brand)}
+.design-inspector .chat-panel{min-height:0;max-height:none;border-left:0;overflow:hidden;display:flex;flex-direction:column}
+.design-inspector .chat-head{padding:12px 14px;flex:none}
+.design-inspector .chat-head small{font-size:10px}
+.design-inspector .chat-messages{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;padding:12px 14px;gap:12px}
+.design-inspector .chat-compose{padding:10px;flex:none}
+.design-inspector .quick-prompts{margin-bottom:8px}
+.design-inspector .compose-box textarea{height:54px;min-height:36px;max-height:100px}
+.design-view .work-footer{font-size:10px;padding:8px 0 0}
+.design-view .work-footer .btn{min-height:28px;font-size:11px;padding:4px 9px}
+.design-view.canvas-full main{height:100dvh}
+.canvas-exit{display:none}
+.design-view.canvas-full #content{padding:0}
+.design-view.canvas-full .workbar,.design-view.canvas-full .work-footer,.design-view.canvas-full .component-rail,.design-view.canvas-full .workspace-splitter,.design-view.canvas-full .design-inspector{display:none}
+.design-view.canvas-full .workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);border:0;border-radius:0}
+.design-view.canvas-full .preview-host{padding:56px 24px 24px}
+.design-view.canvas-full .canvas-exit{display:grid;position:fixed;top:12px;right:18px;z-index:12;width:34px;height:34px;background:var(--surface);box-shadow:0 2px 8px #0005}
+.design-view.canvas-full .preview-caption,.design-view.canvas-full .canvas-resize-status,.design-view.canvas-full .resize-handle,.design-view.canvas-full .selected-tag,.design-view.canvas-full .canvas-add,.design-view.canvas-full .paper .report-document-head button{display:none}
+.design-view.canvas-full .canvas-cell{visibility:hidden}
+.design-view.canvas-full .paper-component{pointer-events:none;cursor:default}
+.design-view.canvas-full .paper-component.selected{border-color:var(--report-border);box-shadow:var(--report-shadow)}
+@media(max-width:1250px){.design-view .workspace{--component-rail-width:150px;--sidebar-default:300px}.design-view #content{padding:12px}}
+@media(max-width:1000px) and (min-width:701px){
+ .design-view .workspace{--component-rail-width:125px;--sidebar-default:270px;--sidebar-min:min(260px,37%);--canvas-min:min(220px,36%)}
+ .design-inspector .chat-head .badge{display:none}
+}
+@media(max-width:700px){
+ .design-view>.sidebar{display:none}
+ .design-view .header{height:60px;padding:8px 12px}
+ .design-view #content{padding:8px}
+ .design-view .workbar{gap:7px;margin-bottom:8px}
+ .design-view .workbar>.row{gap:5px}
+ .design-view .workbar .btn{min-height:28px;font-size:10px;padding:4px 7px}
+ .design-view .workbar h2{font-size:13px}
+ .design-view .workspace{
+  --component-rail-width:0px;--sidebar-default:180px;--sidebar-min:min(180px,50%);--canvas-min:min(120px,34%);
+  grid-template-columns:minmax(0,1fr) var(--splitter-size) clamp(var(--sidebar-min),var(--report-panel-sidebar,var(--sidebar-default)),var(--sidebar-max));
+ }
+ .design-view .component-rail{display:none}
+ .design-view .preview-host{padding:10px;min-width:0}
+ .design-view .preview-host .paper{min-width:640px}
+ .component-properties>h3,.properties-body{padding:9px}
+ .component-properties .property-strip{grid-template-columns:1fr;gap:8px}
+ .design-inspector .chat-head{padding:9px}
+ .design-inspector .agent-name{font-size:11px;gap:5px}
+ .design-inspector .chat-head .badge,.design-inspector .chat-head small{display:none}
+ .design-inspector .chat-messages{padding:9px}
+ .design-inspector .message{font-size:11px}
+ .design-inspector .chat-compose{padding:7px}
+ .design-inspector .compose-foot>span{display:none}
+ .design-inspector .compose-foot{justify-content:flex-end}
+ .design-view .work-footer{gap:6px}
+ .design-view .work-footer>.row{gap:4px}
+}

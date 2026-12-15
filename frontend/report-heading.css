@@ -1,0 +1,23 @@
+.report-heading-component{position:relative;min-width:0;cursor:pointer;outline:none}
+.report-heading-component .component-content{position:relative;min-height:0;height:auto;overflow:visible}
+.report-heading-component .report-text{height:auto;max-height:none;overflow:visible}
+.paper .report-heading-component[data-position=bottom]{margin-top:16px;padding:14px 0 0;border-bottom:0;border-top:2px solid var(--report-divider)}
+.report-heading-component.selected,.report-heading-component:focus-visible{outline:2px solid var(--paper-accent,#4272ff);outline-offset:5px;border-radius:2px}
+.report-heading-component .selected-tag{position:absolute;right:0;top:0;z-index:1}
+.component-list .report-heading-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;border:0;background:none;color:var(--text);padding:10px;text-align:left;cursor:pointer;font:inherit;font-size:12px}
+.report-heading-choice>span{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.report-heading-choice svg{width:14px;height:14px;flex:none}.report-heading-choice small{font-size:10px;color:var(--sub);white-space:nowrap}
+.heading-position{grid-column:1/-1;border:0;padding:0;margin:0;display:flex;gap:18px;flex-wrap:wrap}.heading-position legend{font-size:12px;margin-bottom:10px;color:var(--sub)}
+#report-heading-form .heading-position label{display:inline-flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:6px;font-size:12px}
+#report-heading-form .heading-position input{width:16px;height:16px;padding:0;flex:0 0 16px;accent-color:var(--brand);margin:0}
+.heading-text-preview{padding:14px;border:1px solid var(--report-border);min-width:0}.heading-text-preview .report-text{height:auto;overflow:visible}
+.canvas-full .report-heading-component{cursor:default;outline:none}.canvas-full .report-heading-component:focus-visible{outline:none}
+.empty-report-actions{margin-top:12px}
+.report-heading-surface{position:relative;min-width:0;isolation:isolate}
+.report-heading-surface.has-background{min-height:88px;padding:16px 18px}
+.report-heading-background{position:absolute;inset:0;z-index:0;pointer-events:none}
+.report-heading-background>.report-image{height:100%;min-height:0}
+.report-heading-background .image-placeholder{height:100%;width:100%;align-items:flex-end;justify-content:flex-end;padding:4px 8px;font-size:11px}
+.report-heading-background .image-placeholder svg{display:none}
+.report-heading-text{position:relative;z-index:1;min-width:0}
+.image-editor-preview.heading-background-preview #image-editor-preview{height:auto;min-height:100px}

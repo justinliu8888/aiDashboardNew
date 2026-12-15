@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1980" viewBox="0 0 1920 1980" role="img" aria-labelledby="diagramTitle diagramDesc">
+<title id="diagramTitle">报表组件内部多轮设计流程</title>
+<desc id="diagramDesc">页面管理报表与外层组件。智能体根据最新草稿设计组件内部，经过校验、实际预览、多轮调整和版本检查，由用户明确应用后保存。包含追问、撤销、暂停、取消、失败修复及并发冲突处理。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#718398"/></marker></defs>
+<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect width="1920" height="1980" fill="#f5f7fb"/>
+<rect x="0" y="0" width="1920" height="136" fill="#ffffff"/>
+<rect x="64" y="39" width="5" height="55" rx="2" fill="#248b91"/>
+<text x="92" y="63" text-anchor="start" font-size="32" font-weight="700" fill="#24354b"><tspan x="92" dy="0">报表组件内部多轮设计流程</tspan></text>
+<text x="92" y="99" text-anchor="start" font-size="18" font-weight="400" fill="#576b80"><tspan x="92" dy="0">拟定流程 · 页面管理组件及以上结构，设计智能体仅生成组件内部展示与样式</tspan></text>
+<path d="M960 240 V280" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 358 V400" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 474 V510" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 630 V700" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="908.5" y="651" width="103" height="24" rx="4" fill="#f5f7fb"/>
+<text x="960" y="669" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="960" dy="0">设计或调整</tspan></text>
+<path d="M960 784 V820" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 904 V955" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 1075 V1150" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="934" y="1102" width="52" height="24" rx="4" fill="#f5f7fb"/>
+<text x="960" y="1120" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="960" dy="0">通过</tspan></text>
+<path d="M960 1240 V1285" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 1415 V1480" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="917" y="1433" width="86" height="24" rx="4" fill="#f5f7fb"/>
+<text x="960" y="1451" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="960" dy="0">明确应用</tspan></text>
+<path d="M960 1610 V1660" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="934" y="1622" width="52" height="24" rx="4" fill="#f5f7fb"/>
+<text x="960" y="1640" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="960" dy="0">通过</tspan></text>
+<path d="M960 1734 V1770" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960 1844 V1860" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M830 570 H580" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="583.5" y="534" width="239" height="24" rx="4" fill="#f5f7fb"/>
+<text x="703" y="552" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="703" dy="0">咨询 / 需澄清 / 越界</tspan></text>
+<path d="M345 620 V650" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1080 1015 H1360" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1188.5" y="979" width="69" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1223" y="997" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1223" dy="0">未通过</tspan></text>
+<path d="M1495 955 V904" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1529.5" y="922" width="69" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1564" y="940" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1564" dy="0">可重试</tspan></text>
+<path d="M1340 862 H1220" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1238" y="828" width="86" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1281" y="846" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1281" dy="0">返回校验</tspan></text>
+<path d="M1495 1075 V1150" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1443.5" y="1101" width="103" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1495" y="1119" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1495" dy="0">已修正两次</tspan></text>
+<path d="M1575 1240 V1280" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M890 1317 H620 V1130" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="680" y="1282" width="86" height="24" rx="4" fill="#f5f7fb"/>
+<text x="723" y="1300" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="723" dy="0">继续调整</tspan></text>
+<path d="M820 1350 H580" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="628.5" y="1359" width="137" height="24" rx="4" fill="#f5f7fb"/>
+<text x="697" y="1377" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="697" dy="0">撤销 / 恢复</tspan></text>
+<path d="M345 1390 V1430" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1100 1350 H1340" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1156.5" y="1359" width="137" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1225" y="1377" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1225" dy="0">取消 / 暂停</tspan></text>
+<path d="M1495 1454 V1486" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M820 1545 H580" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="597.5" y="1509" width="205" height="24" rx="4" fill="#f5f7fb"/>
+<text x="700" y="1527" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="700" dy="0">版本冲突 / 不可编辑</tspan></text>
+<path d="M345 1595 V1640" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="110" y="180" width="470" height="258" rx="8" fill="#f7f8fa" stroke="#bac1cb" stroke-width="1.6"/>
+<text x="345" y="252.5" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="345" dy="0">会话中保留的状态</tspan></text>
+<text x="345" y="282.5" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="345" dy="0">已保存配置与正式版本</tspan><tspan x="345" dy="25">最新有效草稿与修订号</tspan><tspan x="345" dy="25">近期对话、需求摘要、待澄清问题</tspan><tspan x="345" dy="25">选中子项路径、修订历史与请求标识</tspan></text>
+<rect x="1340" y="180" width="470" height="258" rx="8" fill="#f7f8fa" stroke="#bac1cb" stroke-width="1.6"/>
+<text x="1575" y="252.5" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">页面职责：组件及以上</tspan></text>
+<text x="1575" y="282.5" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">报表信息、全局网格、保存与发布</tspan><tspan x="1575" dy="25">外层组件新增、删除、移动与缩放</tspan><tspan x="1575" dy="25">外层 id / title / type / layout 只读</tspan><tspan x="1575" dy="25">不允许智能体自动扩大外层占位</tspan></text>
+<rect x="1340" y="478" width="470" height="226" rx="8" fill="#f7f8fa" stroke="#bac1cb" stroke-width="1.6"/>
+<text x="1575" y="534.5" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">智能体职责：组件内部</tspan></text>
+<text x="1575" y="564.5" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">图表 options、文本、指标卡、数据表</tspan><tspan x="1575" dy="25">custom 子项增删、内部网格与样式</tspan><tspan x="1575" dy="25">按能力清单生成，不编造配置字段</tspan><tspan x="1575" dy="25">当前仅展示设计，不执行真实取数</tspan></text>
+<rect x="700" y="180" width="520" height="60" rx="8" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="217" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">页面选中目标组件</tspan></text>
+<rect x="700" y="280" width="520" height="78" rx="8" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="300" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">创建或恢复组件设计会话</tspan></text>
+<text x="960" y="330" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">校验权限、组件状态；固定本轮目标</tspan></text>
+<rect x="700" y="400" width="520" height="74" rx="8" fill="#ffffff" stroke="#bccbd9" stroke-width="1.6"/>
+<text x="960" y="418" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">用户输入需求或回答追问</tspan></text>
+<text x="960" y="448" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">以最新有效草稿承接上一轮</tspan></text>
+<circle cx="645" cy="437" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="645" y="444" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="645" dy="0">A</tspan></text>
+<path d="M665 437 H700" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960,510 L1090,570 L960,630 L830,570 Z" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="960" y="577" text-anchor="middle" font-size="19" font-weight="600" fill="#24354b"><tspan x="960" dy="0">识别本轮意图</tspan></text>
+<rect x="110" y="520" width="470" height="100" rx="8" fill="#ffffff" stroke="#bccbd9" stroke-width="1.6"/>
+<text x="345" y="551" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="345" dy="0">答复、澄清或提示页面操作</tspan></text>
+<text x="345" y="581" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="345" dy="0">普通咨询不改配置；关键歧义先追问</tspan></text>
+<circle cx="345" cy="670" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="345" y="677" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="345" dy="0">A</tspan></text>
+<text x="345" y="714" text-anchor="middle" font-size="16" font-weight="400" fill="#576b80"><tspan x="345" dy="0">继续输入，不改变草稿</tspan></text>
+<rect x="700" y="700" width="520" height="84" rx="8" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="723" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">生成组件内部候选配置</tspan></text>
+<text x="960" y="753" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">局部调整；保留未要求修改的内容与子项 ID</tspan></text>
+<rect x="700" y="820" width="520" height="84" rx="8" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="843" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">确定性校验与实际试渲染</tspan></text>
+<text x="960" y="873" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">字段边界、Schema、内部布局、安全与显示</tspan></text>
+<path d="M960,955 L1080,1015 L960,1075 L840,1015 Z" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="960" y="1022" text-anchor="middle" font-size="19" font-weight="600" fill="#24354b"><tspan x="960" dy="0">候选是否有效</tspan></text>
+<path d="M1495,955 L1630,1015 L1495,1075 L1360,1015 Z" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="1495" y="1022" text-anchor="middle" font-size="19" font-weight="600" fill="#24354b"><tspan x="1495" dy="0">是否仍可自动修正</tspan></text>
+<rect x="1340" y="820" width="470" height="84" rx="8" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="1575" y="843" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">携带错误修正候选</tspan></text>
+<text x="1575" y="873" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">每轮最多自动修正两次</tspan></text>
+<rect x="1340" y="1150" width="470" height="90" rx="8" fill="#fff1ef" stroke="#cf8478" stroke-width="1.6"/>
+<text x="1575" y="1176" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">说明错误并保留上一有效草稿</tspan></text>
+<text x="1575" y="1206" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">不污染预览；不覆盖正式配置</tspan></text>
+<circle cx="1575" cy="1300" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="1575" y="1307" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="1575" dy="0">A</tspan></text>
+<rect x="700" y="1150" width="520" height="90" rx="8" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="1176" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">生成草稿修订并更新预览</tspan></text>
+<text x="960" y="1206" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">展示修改摘要；尚未保存正式配置</tspan></text>
+<circle cx="645" cy="1195" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="645" y="1202" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="645" dy="0">B</tspan></text>
+<path d="M665 1195 H700" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960,1285 L1100,1350 L960,1415 L820,1350 Z" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="960" y="1357" text-anchor="middle" font-size="19" font-weight="600" fill="#24354b"><tspan x="960" dy="0">用户反馈</tspan></text>
+<circle cx="620" cy="1110" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="620" y="1117" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="620" dy="0">A</tspan></text>
+<rect x="110" y="1310" width="470" height="80" rx="8" fill="#ffffff" stroke="#bccbd9" stroke-width="1.6"/>
+<text x="345" y="1331" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="345" dy="0">撤销或恢复指定历史</tspan></text>
+<text x="345" y="1361" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="345" dy="0">恢复为新的草稿修订，保留历史记录</tspan></text>
+<circle cx="345" cy="1450" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="345" y="1457" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="345" dy="0">B</tspan></text>
+<text x="345" y="1494" text-anchor="middle" font-size="16" font-weight="400" fill="#576b80"><tspan x="345" dy="0">回到预览，继续多轮反馈</tspan></text>
+<rect x="1340" y="1340" width="470" height="114" rx="8" fill="#f7f8fa" stroke="#bac1cb" stroke-width="1.6"/>
+<text x="1575" y="1365.5" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">取消或暂停本次设计</tspan></text>
+<text x="1575" y="1395.5" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">取消：丢弃未应用修改，正式配置不变</tspan><tspan x="1575" dy="25">暂停：保留草稿，切回组件后恢复</tspan></text>
+<circle cx="1495" cy="1506" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="1495" y="1513" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="1495" dy="0">C</tspan></text>
+<text x="1495" y="1550" text-anchor="middle" font-size="16" font-weight="400" fill="#576b80"><tspan x="1495" dy="0">暂停后恢复会话</tspan></text>
+<circle cx="645" cy="319" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="645" y="326" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="645" dy="0">C</tspan></text>
+<path d="M665 319 H700" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M960,1480 L1100,1545 L960,1610 L820,1545 Z" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="960" y="1539" text-anchor="middle" font-size="19" font-weight="600" fill="#24354b"><tspan x="960" dy="0">应用前检查</tspan><tspan x="960" dy="26">权限、状态与版本</tspan></text>
+<rect x="110" y="1505" width="470" height="90" rx="8" fill="#fff8e8" stroke="#ccaa52" stroke-width="1.6"/>
+<text x="345" y="1531" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="345" dy="0">阻止静默覆盖</tspan></text>
+<text x="345" y="1561" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="345" dy="0">重新载入或确认合并后再设计</tspan></text>
+<circle cx="345" cy="1660" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="345" y="1667" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="345" dy="0">A</tspan></text>
+<text x="345" y="1704" text-anchor="middle" font-size="16" font-weight="400" fill="#576b80"><tspan x="345" dy="0">重新校验目标与基础版本</tspan></text>
+<rect x="700" y="1660" width="520" height="74" rx="8" fill="#edfaf2" stroke="#62a780" stroke-width="1.6"/>
+<text x="960" y="1678" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">原子保存并记录审计</tspan></text>
+<text x="960" y="1708" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">正式版本、差异、请求及应用结果</tspan></text>
+<rect x="700" y="1770" width="520" height="74" rx="8" fill="#edfaf2" stroke="#62a780" stroke-width="1.6"/>
+<text x="960" y="1788" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="960" dy="0">以新保存版本作为后续基线</tspan></text>
+<text x="960" y="1818" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="960" dy="0">可继续设计；也可结束本次会话</tspan></text>
+<circle cx="960" cy="1880" r="20" fill="#edf5ff" stroke="#5f91cc" stroke-width="1.6"/>
+<text x="960" y="1887" text-anchor="middle" font-size="20" font-weight="700" fill="#2864ad"><tspan x="960" dy="0">A</tspan></text>
+<text x="960" y="1924" text-anchor="middle" font-size="16" font-weight="400" fill="#576b80"><tspan x="960" dy="0">继续多轮设计</tspan></text>
+<rect x="1340" y="1770" width="470" height="74" rx="8" fill="#f7f8fa" stroke="#bac1cb" stroke-width="1.6"/>
+<text x="1575" y="1788" text-anchor="middle" font-size="21" font-weight="600" fill="#24354b"><tspan x="1575" dy="0">结束本次会话</tspan></text>
+<text x="1575" y="1818" text-anchor="middle" font-size="17" font-weight="400" fill="#576b80"><tspan x="1575" dy="0">已应用结果保留</tspan></text>
+<path d="M1220 1807 H1340" fill="none" stroke="#718398" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1254" y="1772" width="52" height="24" rx="4" fill="#f5f7fb"/>
+<text x="1280" y="1790" text-anchor="middle" font-size="16" font-weight="400" fill="#52677d"><tspan x="1280" dy="0">完成</tspan></text>
+<text x="110" y="1850" text-anchor="start" font-size="18" font-weight="600" fill="#24354b"><tspan x="110" dy="0">流程连接点</tspan></text>
+<text x="110" y="1882" text-anchor="start" font-size="16" font-weight="400" fill="#576b80"><tspan x="110" dy="0">A：继续输入　 B：返回草稿预览　 C：恢复组件会话</tspan></text>
+<path d="M64 1935 H1856" stroke="#d9e2eb"/>
+<text x="64" y="1962" text-anchor="start" font-size="18" font-weight="400" fill="#3d6276"><tspan x="64" dy="0">关键约束：预览不等于保存 · 一轮修改固定一个组件 · 流式片段不落库 · 同一会话修改串行处理</tspan></text>
+</g></svg>
