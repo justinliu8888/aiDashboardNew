@@ -13,6 +13,16 @@ class DemoAccessGate:
         self.expected = ("demo:" + token).encode("utf-8")
 
     async def __call__(self, scope, receive, send):
+        # 沿用旧部署的免认证探针，不暴露业务或模型配置。
+        if (scope["type"] == "http" and scope.get("path") == "/health"
+                and scope.get("method") in {"GET", "HEAD"}):
+            body = b'{"status":"ok"}'
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ]})
+            await send({"type": "http.response.body", "body": b"" if scope["method"] == "HEAD" else body})
+            return
         if scope["type"] in {"http", "websocket"}:
             headers = dict(scope.get("headers", []))
             scheme, _, value = headers.get(b"authorization", b"").partition(b" ")

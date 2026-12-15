@@ -48,6 +48,15 @@ def test_valid_password_reaches_application():
     assert request(authorization=authorization)["status"] == 204
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_existing_health_probe_remains_public(method):
+    assert request("/health", method=method)["status"] == 200
+
+
+def test_health_exception_does_not_allow_writes():
+    assert request("/health", method="POST")["status"] == 401
+
+
 @pytest.mark.parametrize("token", ["", "   "])
 def test_public_entrypoint_refuses_missing_password(monkeypatch, token):
     monkeypatch.setenv("AI_REQUIRE_ACCESS_TOKEN", "1")
