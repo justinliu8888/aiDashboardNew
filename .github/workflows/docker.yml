@@ -54,7 +54,7 @@ jobs:
           load: true
           tags: |
             ${{ steps.image.outputs.name }}:latest
-            ${{ steps.image.outputs.version }}
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -65,10 +65,10 @@ jobs:
         env:
           IMAGE: ${{ steps.image.outputs.name }}
         run: |
-          docker run --detach --name dashboard-smoke "$IMAGE:latest"
+          docker run --detach --name dashboard-smoke --env AI_ACCESS_TOKEN=container-check-only "$IMAGE:latest"
           ready=false
           for attempt in $(seq 1 30); do
-            if docker exec dashboard-smoke python -c 'import json, urllib.request; response = urllib.request.urlopen("http://127.0.0.1:8000/api/system/info", timeout=3); info = json.load(response); assert info["agentImpl"] == "real" and info["mode"] == "component"'; then
+            if docker exec dashboard-smoke python -c 'import base64, json, os, urllib.request; request = urllib.request.Request("http://127.0.0.1:8000/api/system/info", headers={"Authorization": "Basic " + base64.b64encode(("demo:" + os.environ["AI_ACCESS_TOKEN"]).encode()).decode()}); info = json.load(urllib.request.urlopen(request, timeout=3)); assert info["agentImpl"] == "real" and info["mode"] == "component" and info["renderConfigured"]'; then
               ready=true
               break
             fi
@@ -78,7 +78,9 @@ jobs:
             docker logs dashboard-smoke
             exit 1
           fi
-          docker exec dashboard-smoke python -c 'import urllib.request; response = urllib.request.urlopen("http://127.0.0.1:8000/", timeout=5); assert response.status == 200; assert b"<html" in response.read().lower()'
+          docker exec dashboard-smoke python -c 'import base64, os, urllib.request; request = urllib.request.Request("http://127.0.0.1:8000/", headers={"Authorization": "Basic " + base64.b64encode(("demo:" + os.environ["AI_ACCESS_TOKEN"]).encode()).decode()}); response = urllib.request.urlopen(request, timeout=5); assert response.status == 200; assert b"<html" in response.read().lower()'
+          docker exec --workdir /app/backend dashboard-smoke python -m pytest -q tests/test_deployment.py
+          docker exec dashboard-smoke node -e 'const {chromium}=require("playwright"); (async()=>{const browser=await chromium.launch({channel:"chrome",headless:true}); try {const context=await browser.newContext({httpCredentials:{username:"demo",password:process.env.AI_ACCESS_TOKEN}}); const page=await context.newPage(); const response=await page.goto("http://127.0.0.1:8000/trial-render.html"); if(response.status()!==200 || !await page.evaluate(()=>typeof window.TrialRenderPage.render==="function")) throw Error("Trial renderer unavailable");} finally {await browser.close();}})().catch(error=>{console.error(error);process.exit(1)});'
 
       - name: Publish verified image
         env:
@@ -87,7 +89,7 @@ jobs:
         run: |
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
-          echo "Published image: \`$IMAGE:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published image: \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Container port: 8000. Persistent data directory: /data." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up test container

@@ -6,6 +6,8 @@
 !backend/requirements.txt
 !backend/app/
 !backend/app/**
+!backend/tests/
+!backend/tests/test_deployment.py
 !frontend/
 !frontend/**
 
