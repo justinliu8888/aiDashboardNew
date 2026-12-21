@@ -54,7 +54,13 @@ async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   let context = null;
   try {
-    context = await browser.newContext({ viewport: input.viewport || { width: 480, height: 270 } });
+    context = await browser.newContext({
+      viewport: input.viewport || { width: 480, height: 270 },
+      httpCredentials: process.env.AI_ACCESS_TOKEN ? {
+        username: 'demo', password: process.env.AI_ACCESS_TOKEN,
+        origin: new URL(input.baseUrl).origin,
+      } : undefined,
+    });
     const page = await context.newPage();
     const consoleErrors = [];
     page.on('console', (msg) => {
