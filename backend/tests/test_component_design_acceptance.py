@@ -63,7 +63,7 @@ class TestG1:
         thread.start()
         assert parked.wait(timeout=5), "候选未到达发布屏障"
         in_flight = env.store.active_request_for_session(
-            env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()))
+            env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()), user="tester")
         )
         assert in_flight is not None and in_flight["target_id"] == "comp-a"
 
@@ -437,7 +437,7 @@ class TestG3:
         assert env.store.get_revision(proposal_now["proposal_id"], 4) is None
         assert waiting_proposal(env) is None
         assert current_version(env) == 1
-        session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()))
+        session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()), user="tester")
         agent_messages = [m for m in env.store.list_messages(session_id)
                           if m["role"] == "agent" and m.get("request_id")]
         assert any("终态" in (m["content"] or "") for m in agent_messages), "迟到候选应有失败说明"
@@ -627,7 +627,7 @@ class TestG4:
             assert result["retryable"] is True
 
             # 原输入保留；正式版本、已成功修改与有效候选保留。
-            session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()))
+            session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()), user="tester")
             user_messages = [m for m in env.store.list_messages(session_id)
                              if m["role"] == "user" and m.get("client_msg_id") == key]
             assert len(user_messages) == 1, name
@@ -705,7 +705,7 @@ class TestG4:
         now_iso = clock.iso(clock.now())
         env.store.insert_request({
             "request_id": stuck_with_result, "session_id": env.store.get_or_create_session(
-                env.report_id, "component", now_iso),
+                env.report_id, "component", now_iso, user="tester"),
             "report_id": env.report_id, "mode": "component", "target_id": "comp-a",
             "base_version": 1, "status": "PROCESSING", "original_msg_id": "m-stuck",
             "original_text": "历史在途", "conditions": {},
@@ -747,5 +747,5 @@ def current_definition(env):
 
 
 def waiting_proposal(env):
-    session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()))
+    session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()), user="tester")
     return env.store.current_proposal(session_id, "component")

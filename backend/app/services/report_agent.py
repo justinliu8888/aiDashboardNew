@@ -113,7 +113,9 @@ class ComponentDesignAgent:
 
         round_started = _time.monotonic()
         self.workspace.get_report(report_id, user)  # 权限核对
-        session_id = self.store.get_or_create_session(report_id, "component", clock.iso(clock.now()))
+        # M03：个人会话按 report+mode+user 隔离（20261216 任务书 A 批）。
+        session_id = self.store.get_or_create_session(
+            report_id, "component", clock.iso(clock.now()), user=user)
         self.guard.recover_expired()
 
         message_text = str(payload.get("message") or "").strip()

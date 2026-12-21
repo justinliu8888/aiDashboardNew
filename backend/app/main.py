@@ -20,12 +20,16 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.logging_config import configure_app_file_logging, redact
+from app.storage import sqlite_store
 from app.storage.sqlite_store import Store, VersionConflict
 from app.services import clock
+from app.services import component_workspace
+from app.services.component_contract import validate_full_definition
+from app.services.trial_service import canonical_sha256
 from app.services.component_workspace import (
     ApplyRejected,
     ReportForbidden,
@@ -160,11 +164,69 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     def _require_identity(user: str) -> None:
         """关卡 A（复审第六轮）：写入口身份守卫。demo 模式放行查询参数身份；
-        production 模式未接入平台认证时返回可识别的未配置状态（501）。"""
+        production 模式未接入平台认证时返回可识别的未配置状态（501）。
+        二次补修第1关：显式空白身份（含纯空白字符）返回 401 ACTOR_REQUIRED；
+        未提供（FastAPI 默认值）保留旧页面兼容的默认身份。"""
         if _settings.identity_mode == "production":
             raise HTTPException(status_code=501, detail={
                 "code": "ACTOR_NOT_CONFIGURED",
                 "message": "生产身份模式已启用但平台认证未接线；写入口暂不可用"})
+        if user is not None and not str(user).strip():
+            raise HTTPException(status_code=401, detail={
+                "code": "ACTOR_REQUIRED",
+                "message": "显式空白身份拒绝（旧页面需提供非空 ?user=）"})
+
+    class AccessContext:
+        """M03（详设 §1.3）：显式访问上下文——服务端构建，不信任业务 JSON。
+
+        演示来源只在显式 demo Adapter（query 参数）内；生产未接认证时写与
+        敏感读 fail closed（`_require_identity` 已挡写，此处声明读侧状态）。
+        """
+
+        __slots__ = ("actor", "app", "source_mode", "trace_id")
+
+        def __init__(self, actor: str, app: str = "smart-report",
+                     source_mode: str = "demo", trace_id: str | None = None) -> None:
+            self.actor = actor
+            self.app = app
+            self.source_mode = source_mode
+            self.trace_id = trace_id
+
+    def build_access_context(user: str | None, request: Request | None = None) -> "AccessContext":
+        """M03：空/缺失 actor 直接拒绝（401）；demo 身份显式声明来源。"""
+        if user is None or not str(user).strip():
+            raise HTTPException(status_code=401, detail={
+                "code": "ACTOR_REQUIRED",
+                "message": "缺少可信身份（演示 Adapter 需显式 ?user=，空身份拒绝）"})
+        trace = _trace_of(request) if request is not None else None
+        return AccessContext(actor=str(user).strip(),
+                             trace_id=trace.trace_id if trace else None)
+
+    def _workspace_error_response(exc: Exception) -> JSONResponse:
+        """M01/M02/M08/M09 统一异常 → HTTP 契约（详设 §17 错误码字典）。"""
+        table = [
+            (component_workspace.ActorRequired, 401, "ACTOR_REQUIRED"),
+            (component_workspace.SourceRevisionNotFound, 404, "REPORT_NOT_FOUND"),
+            (component_workspace.IdempotencyConflict, 409, "IDEMPOTENCY_CONFLICT"),
+            (component_workspace.CleanupStale, 409, "REPORT_REVISION_CONFLICT"),
+            (sqlite_store.RowVersionConflict, 409, "REPORT_STATE_CONFLICT"),
+            (component_workspace.ReportStateConflict, 409, "REPORT_STATE_CONFLICT"),
+            (component_workspace.CleanupRequired, 422, "BINDING_CLEANUP_REQUIRED"),
+            (component_workspace.SchemaInvalid, 422, "REPORT_SCHEMA_INVALID"),
+        ]
+        for exc_type, status, code in table:
+            if isinstance(exc, exc_type):
+                data: dict = {"errorCode": code}
+                if isinstance(exc, component_workspace.SchemaInvalid):
+                    data["issues"] = exc.issues
+                if isinstance(exc, component_workspace.CleanupRequired):
+                    data["cleanupPlan"] = exc.plan
+                return JSONResponse(status_code=status, content={
+                    "code": status, "message": str(exc), "success": False,
+                    "data": data})
+        return JSONResponse(status_code=500, content={
+            "code": 500, "message": "服务内部错误，请稍后重试", "success": False,
+            "data": {"errorCode": "UNHANDLED_ERROR"}})
 
     def _error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
         trace = _trace_of(request)
@@ -240,6 +302,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         template: dict
         baseVersion: int
         restoreOfVersion: int | None = None  # 复审第十轮：历史恢复语义（来源版本）
+        requestId: str | None = None         # M01：写幂等键（回执优先）
+        idempotencyKey: str | None = None    # 二次补修第2关：旧别名兼容
+        bindingCleanup: dict | None = None   # M08：确认的清理计划
         summary: str = ""
         idempotencyKey: str | None = None
 
@@ -284,9 +349,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     class ActivateBody(BaseModel):
         enable: bool = True
+        expectedActivePublicationId: str | None = None
+        # 启停校验 URL 目标的状态，切换历史发布校验当前活动发布的状态。
+        expectedEnabled: bool | None = None
+        expectedActiveEnabled: bool | None = None
 
     class RunBody(BaseModel):
         publicationId: str | None = None
+        # 三次复审 R25：用户确认运行某发布时其为目标活动项；漂移返回 409。
+        expectedActivePublicationId: str | None = None
 
     class ModeOverrideBody(BaseModel):
         agentImpl: str
@@ -337,6 +408,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             }
 
         report_id = f"rpt-{uuid.uuid4().hex[:10]}"
+        # 二次补修第2关：导入首版也经统一结构校验（非法布局/绑定不能借导入绕过）
+        import_issues = validate_full_definition(body.template,
+                                                 settings={"name": body.name})
+        import_errors = [i for i in import_issues if i.get("severity") == "ERROR"]
+        if import_errors:
+            raise HTTPException(status_code=422, detail={
+                "code": "REPORT_SCHEMA_INVALID", "message": "；".join(
+                    e.get("message") or "" for e in import_errors[:5]),
+                "issues": import_issues})
         try:
             with _store.transaction() as conn:
                 raced = conn.execute(
@@ -361,6 +441,18 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                             "definitionHash": raced["definition_hash"]}
                 _store.create_report(report_id, body.name or "导入报表", user,
                                      body.template, now_iso, conn=conn)
+                conn.execute(
+                    "UPDATE report_versions SET settings_json = ?, schema_version = 1,"
+                    " content_hash = ?, row_version = 1 WHERE report_id = ? AND version = 1",
+                    (json.dumps({"name": body.name}, ensure_ascii=False),
+                     canonical_sha256({"settings": {"name": body.name},
+                                       "definition": body.template}), report_id))
+                conn.execute(
+                    "UPDATE reports SET settings_json = ?, row_version = 1 WHERE report_id = ?",
+                    (json.dumps({"name": body.name}, ensure_ascii=False), report_id))
+                _store.replace_dependencies(
+                    report_id, 1, workspace._dependency_rows(body.template),
+                    now_iso, conn=conn)
                 _store.insert_import(user, import_key, report_id, definition_hash,
                                      now_iso, conn=conn)
         except HTTPException:
@@ -389,9 +481,33 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                             user: str = Query("tester")) -> dict:
         # 复审第九轮（A）：所有创建/修改业务记录的写入口统一身份守卫。
         _require_identity(user)
+        # A1（20261217 补修）：归属取可信身份——body.owner 的默认值/传入值
+        # 不能覆盖当前认证用户。
         report_id = f"rpt-{uuid.uuid4().hex[:10]}"
-        _store.create_report(report_id, body.name, body.owner or user, body.template,
-                             clock.iso(clock.now()))
+        # 二次补修第2关：首次写入前经过统一结构校验（ERROR 拒绝；空白/占位 WARNING 允许）
+        issues = validate_full_definition(body.template, settings={"name": body.name})
+        errors = [i for i in issues if i.get("severity") == "ERROR"]
+        if errors:
+            raise HTTPException(status_code=422, detail={
+                "code": "REPORT_SCHEMA_INVALID", "message": "；".join(
+                    e.get("message") or "" for e in errors[:5]), "issues": issues})
+        definition = json.loads(json.dumps(body.template))
+        settings_payload = {"name": body.name}
+        content_hash = canonical_sha256({"settings": settings_payload,
+                                         "definition": definition})
+        with _store.transaction() as conn:
+            _store.create_report(report_id, body.name, user, definition,
+                                 clock.iso(clock.now()), conn=conn)
+            conn.execute(
+                "UPDATE report_versions SET settings_json = ?, schema_version = 1,"
+                " content_hash = ?, row_version = 1 WHERE report_id = ? AND version = 1",
+                (json.dumps(settings_payload, ensure_ascii=False), content_hash, report_id))
+            conn.execute(
+                "UPDATE reports SET settings_json = ?, row_version = 1 WHERE report_id = ?",
+                (json.dumps(settings_payload, ensure_ascii=False), report_id))
+            _store.replace_dependencies(
+                report_id, 1, workspace._dependency_rows(definition),
+                clock.iso(clock.now()), conn=conn)
         return {"reportId": report_id, "version": 1}
 
     @app.post("/api/reports/import")
@@ -405,6 +521,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/api/reports")
     async def list_reports(user: str = Query("tester")) -> dict:
+        _require_identity(user)  # A1：生产读 fail closed
+
         records = _store.list_reports(None)
         return {"reports": [
             {"reportId": r["report_id"], "name": r["name"], "version": int(r["current_version"]),
@@ -415,6 +533,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.get("/api/reports/{report_id}/versions/{version}")
     async def get_report_version(report_id: str, version: int,
                                  user: str = Query("tester")) -> dict:
+        _require_identity(user)
+
         """复审第九轮（E）：按历史版本读取服务端定义（历史恢复来源）。"""
         workspace.get_report(report_id, user)
         definition = _store.get_definition(report_id, int(version))
@@ -425,18 +545,35 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/api/reports/{report_id}")
     async def get_report(report_id: str, user: str = Query("tester")) -> dict:
+        _require_identity(user)
+
         state = workspace.read_current(report_id, user)
         supplies = []
         for section in (state["template"] or {}).get("sections") or []:
-            supply = workspace.applied_supply(report_id, section.get("id", ""))
+            supply = workspace.applied_supply(report_id, section.get("id", ""), snapshot=state)
             if supply:
                 supplies.append({"targetId": section.get("id"), **supply})
         versions = _store.list_versions(report_id)
-        pending = _session_view(report_id, user)["pendingProposal"]
+        view = _session_view(report_id, user)
+        pending = view.get("pendingProposal") if view.get("sessionId") else None
         # §3.6：按 targetId 的已应用预览凭据（关联版本 + 物化载荷 + 公开 proof）。
-        applied_previews = workspace.applied_previews(report_id, user)
+        applied_previews = workspace.applied_previews(report_id, user, snapshot=state)
         return {**state, "supplies": supplies, "versions": versions,
                 "pendingProposal": pending, "appliedPreviews": applied_previews}
+
+    def _saved_definition_response(report_id: str, result: dict) -> dict:
+        definition = _store.get_definition(report_id, int(result["revision"])) or {}
+        snapshot = {"version": int(result["revision"]), "template": definition}
+        supplies = []
+        for section in definition.get("sections") or []:
+            supply = workspace.applied_supply(report_id, section.get("id", ""), snapshot=snapshot)
+            if supply:
+                supplies.append({"targetId": section.get("id"), **supply})
+        return {"reportId": report_id, "version": result["revision"],
+                "rowVersion": result["rowVersion"], "changed": result["changed"],
+                "replayed": result.get("replayed", False), "template": definition,
+                "supplies": supplies,
+                "appliedPreviews": workspace.applied_previews(report_id, snapshot=snapshot)}
 
     @app.post("/api/reports/{report_id}/definitions")
     async def save_definition(report_id: str, body: SaveDefinitionBody, request: Request,
@@ -451,13 +588,44 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         if trace is not None:
             trace.bind(report_id=report_id)
             trace.observe("report_resolved", summary="报表存在且有权访问")
+        # M01（20261216）：人工保存收敛到统一保存实现（回执优先/两版本/锁）。
+        # 兼容映射：template=definition、baseVersion=expectedRevision；rowVersion
+        # 由报表当前值提供（旧协议无 rowVersion 字段），requestId 缺省时保持旧
+        # 语义（无幂等回执，仅 CAS）。跨用户/过期仍然 403/409。
+        record = _store.get_report(report_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": f"报表不存在：{report_id}"})
+        current_row_version = int(record.get("row_version") or 1)
+        # 二次补修第2关：旧保存双键冲突——requestId 与 idempotencyKey 同时
+        # 提供且不同返回 422；旧调用省略键时仍走原 CAS。
+        if body.requestId and body.idempotencyKey \
+                and body.requestId != body.idempotencyKey:
+            raise HTTPException(status_code=422, detail={
+                "code": "IDEMPOTENCY_KEY_CONFLICT",
+                "message": "requestId 与 idempotencyKey 同时提供但不同；请只使用其中一个"})
+        # 二次补修第2关：idempotencyKey 是 requestId 的旧别名（同时提供且相同
+        # 或仅提供 idempotencyKey 时兼容为 requestId）
+        # A3（20261217 补修）：带恢复参数的旧保存同样由服务端按来源版本解析
+        # 定义/设置——客户端定义或设置与来源不一致即 422，不信任冒充内容。
+        if not body.requestId and body.idempotencyKey:
+            body.requestId = body.idempotencyKey  # 旧别名兼容
+        cleanup = body.bindingCleanup or None
         try:
-            version = workspace.commit_manual(
-                report_id, body.template, int(body.baseVersion),
-                body.summary or "页面人工保存", user=user,
-                now=clock.iso(clock.now()),
-                restore_of_version=body.restoreOfVersion,
+            result = workspace.save_draft(
+                report_id, actor=user,
+                expected_revision=int(body.baseVersion),
+                expected_row_version=current_row_version,
+                definition=body.template,
+                request_id=body.requestId,
+                change_comment=body.summary or "页面人工保存",
+                restore_of_revision=body.restoreOfVersion,
+                binding_cleanup=cleanup,
+                legacy_request=True,
             )
+        except component_workspace.SourceRevisionNotFound:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": "恢复来源修订不存在"})
         except ReportNotFound:
             raise HTTPException(status_code=404, detail={
                 "code": "REPORT_NOT_FOUND", "message": f"报表不存在：{report_id}"})
@@ -465,20 +633,65 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             raise HTTPException(status_code=403, detail={
                 "code": "REPORT_FORBIDDEN", "message": f"无权访问报表：{report_id}"})
         except VersionConflict as exc:
+            code = "REPORT_STATE_CONFLICT" if isinstance(exc, sqlite_store.RowVersionConflict) \
+                else "VERSION_CONFLICT"
+            raise HTTPException(status_code=409, detail={"code": code, "message": str(exc)})
+        except component_workspace.ReportStateConflict as exc:
             raise HTTPException(status_code=409, detail={
-                "code": "VERSION_CONFLICT", "message": str(exc)})
-        definition = _store.get_definition(report_id)
+                "code": "REPORT_STATE_CONFLICT", "message": str(exc)})
+        except component_workspace.IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "IDEMPOTENCY_CONFLICT", "message": str(exc)})
+        except component_workspace.SchemaInvalid as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "REPORT_SCHEMA_INVALID", "message": str(exc),
+                "issues": exc.issues})
+        except component_workspace.CleanupRequired as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "BINDING_CLEANUP_REQUIRED", "message": str(exc),
+                "cleanupPlan": exc.plan})
+        except component_workspace.CleanupStale as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_REVISION_CONFLICT", "message": str(exc)})
+        # 二次补修第2关：旧保存响应按回执修订读取模板（模板与版本同源）
         if trace is not None:
-            trace.finish("completed", summary=f"人工保存提交，v{version}")
-        return {"reportId": report_id, "version": version, "template": definition}
+            trace.finish("completed", summary=f"人工保存提交，v{result['revision']}")
+        return _saved_definition_response(report_id, result)
+
+    @app.get("/api/reports/{report_id}/definitions/by-request/{request_id}")
+    async def definition_receipt(report_id: str, request_id: str,
+                                 restore_of_version: int | None = None,
+                                 user: str = Query("tester")) -> dict:
+        _require_identity(user)
+        workspace.get_report(report_id, user)
+        operation = "design.restore" if restore_of_version is not None else "design.save"
+        resource = f"{report_id}:{restore_of_version}" if restore_of_version is not None else report_id
+        receipt = _store.get_write_receipt(user, operation, resource, request_id)
+        if receipt is None:
+            raise HTTPException(status_code=404, detail={
+                "code": "RECEIPT_NOT_FOUND", "message": "尚未找到此请求的成功回执"})
+        result = {**receipt["result"], "replayed": True}
+        return _saved_definition_response(report_id, result)
 
     # ------------------------------------------------------------------
     # 展示设计会话
     # ------------------------------------------------------------------
 
-    def _session_view(report_id: str, user: str) -> dict:
+    def _session_view(report_id: str, user: str, create: bool = False) -> dict:
         state = workspace.read_current(report_id, user)
-        session_id = _store.get_or_create_session(report_id, "component", clock.iso(clock.now()))
+        if create:
+            session_id = _store.get_or_create_session(
+                report_id, "component", clock.iso(clock.now()), user=user)
+        else:
+            # M03（修改方案 M03）：GET 只读不创建；会话在显式发送入口创建。
+            existing = _store.get_session(report_id, "component", user=user)
+            session_id = str(existing["session_id"]) if existing else None
+        if session_id is None:
+            return {
+                "sessionId": None,
+                "reportVersion": int(state["version"]),
+                "messages": [], "pendingProposal": None, "activeRequest": None,
+            }
         messages = _store.list_messages(session_id)
         proposal = _store.current_proposal(session_id, "component")
         pending = None
@@ -539,6 +752,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/api/reports/{report_id}/component/session")
     async def get_session(report_id: str, user: str = Query("tester")) -> dict:
+        _require_identity(user)
+
         try:
             workspace.get_report(report_id, user)
         except ReportNotFound:
@@ -577,7 +792,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         observer = None
         if trace is not None:
             trace.bind(report_id=report_id, client_message_id=body.clientMessageId)
-            view = _session_view(report_id, user)
+            view = _session_view(report_id, user, create=True)
             session_id = view["sessionId"]
             trace.bind(session_id=session_id)
             trace.observe("report_resolved", summary="报表存在且有权访问")
@@ -633,13 +848,22 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     @app.get("/api/reports/{report_id}/component/requests/{request_id}")
     async def read_request(report_id: str, request_id: str,
                            user: str = Query("tester")) -> dict:
+        _require_identity(user)
+
         return _read_request(report_id, user, _store.get_request(request_id))
 
     @app.get("/api/reports/{report_id}/component/requests/by-message/{client_message_id}")
     async def read_request_by_message(report_id: str, client_message_id: str,
                                       user: str = Query("tester")) -> dict:
+        _require_identity(user)
+
         workspace.get_report(report_id, user)
-        session_id = _store.get_or_create_session(report_id, "component", clock.iso(clock.now()))
+        # A1（20261217 补修）：按消息查请求是 GET——只读查询个人会话，
+        # 未命中返回约定空结果，不再创建会话行。
+        session = _store.get_session(report_id, "component", user=user)
+        if session is None:
+            return _read_request(report_id, user, None)
+        session_id = str(session["session_id"])
         message = _store.find_message_by_client_id(session_id, client_message_id)
         record = None
         if message is not None:
@@ -699,7 +923,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         except ReportForbidden:
             raise HTTPException(status_code=403, detail={
                 "code": "REPORT_FORBIDDEN", "message": f"无权访问报表：{report_id}"})
-        session_id = _store.get_or_create_session(report_id, "component", clock.iso(clock.now()))
+        session_id = _store.get_or_create_session(
+            report_id, "component", clock.iso(clock.now()), user=user)
         if trace is not None:
             trace.bind(report_id=report_id, session_id=session_id,
                        client_message_id=body.clientMessageId)
@@ -839,12 +1064,229 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
 
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # M01/M02/M03（20261216 任务书 A 批）：/smartReport/design/* 公共入口。
+    # 薄 Adapter：调用统一保存实现，不在路由重写事务；响应 code/message/data/success。
+    # ------------------------------------------------------------------
+
+    def _design_get_payload(report_id: str, actor: str) -> dict:
+        state = workspace.read_current(report_id, actor)
+        revision_row = _store.get_design_revision(report_id, int(state["version"]))
+        dependencies = _store.list_dependencies(report_id, int(state["version"]))
+        return {
+            "reportId": report_id,
+            "revision": state["version"],
+            "rowVersion": state["rowVersion"],
+            "schemaVersion": state["schemaVersion"],
+            "draftState": "CONFIRMED" if state["confirmed"] else "EDITABLE",
+            "settings": state["settings"] if state["settings"] is not None else {},
+            "definition": state["template"],
+            "contentHash": (revision_row or {}).get("content_hash"),
+            "dependencies": dependencies,
+            "issues": [],
+        }
+
+    def _design_guard(report_id: str, actor: str) -> None:
+        try:
+            workspace.get_report(report_id, actor)
+        except ReportNotFound:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": f"报表不存在：{report_id}"})
+        except ReportForbidden:
+            raise HTTPException(status_code=403, detail={
+                "code": "REPORT_ACCESS_DENIED", "message": f"无权访问报表：{report_id}"})
+
+    class SmartDesignSaveBody(BaseModel):
+        requestId: str = Field(min_length=1, pattern=r"\S")
+        reportId: str
+        expectedRevision: int
+        expectedRowVersion: int
+        settings: dict | None = None
+        definition: dict
+        changeComment: str = ""
+        restoreOfRevision: int | None = None
+        bindingCleanup: dict | None = None
+
+    class SmartDesignStateBody(BaseModel):
+        requestId: str = Field(min_length=1, pattern=r"\S")
+        reportId: str
+        expectedRowVersion: int
+
+    class SmartDesignRestoreBody(BaseModel):
+        requestId: str = Field(min_length=1, pattern=r"\S")
+        reportId: str
+        sourceRevision: int
+        expectedRevision: int
+        expectedRowVersion: int
+        changeComment: str = "历史恢复"
+        bindingCleanup: dict | None = None
+
+    @app.get("/smartReport/design/get")
+    async def smart_design_get(report_id: str, user: str = Query("")) -> JSONResponse:
+        _require_identity(user)  # M03：生产未配认证时读也 fail closed
+        ctx = build_access_context(user)
+        _design_guard(report_id, ctx.actor)
+        return JSONResponse(content={"code": 200, "message": "操作成功", "success": True,
+                                     "data": _design_get_payload(report_id, ctx.actor)})
+
+    @app.post("/smartReport/design/save")
+    async def smart_design_save(body: SmartDesignSaveBody, request: Request,
+                                user: str = Query("")) -> JSONResponse:
+        _require_identity(user)  # M03：生产未配认证 fail closed
+        ctx = build_access_context(user)
+        _design_guard(body.reportId, ctx.actor)
+        try:
+            result = workspace.save_draft(
+                body.reportId, actor=ctx.actor,
+                expected_revision=int(body.expectedRevision),
+                expected_row_version=int(body.expectedRowVersion),
+                definition=body.definition,
+                settings=body.settings,
+                settings_provided="settings" in body.model_fields_set,
+                request_id=body.requestId,
+                change_comment=body.changeComment or "页面人工保存",
+                restore_of_revision=body.restoreOfRevision,
+                binding_cleanup=body.bindingCleanup,
+            )
+        except component_workspace.SourceRevisionNotFound:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": "恢复来源修订不存在"})
+        except ReportNotFound:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": "报表不存在"})
+        except ReportForbidden:
+            raise HTTPException(status_code=403, detail={
+                "code": "REPORT_ACCESS_DENIED", "message": "无权访问报表"})
+        except sqlite_store.VersionConflict as exc:
+            code = "REPORT_STATE_CONFLICT" if isinstance(exc, sqlite_store.RowVersionConflict) \
+                else "REPORT_REVISION_CONFLICT"
+            raise HTTPException(status_code=409, detail={"code": code, "message": str(exc)})
+        except component_workspace.ReportStateConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_STATE_CONFLICT", "message": str(exc)})
+        except component_workspace.IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "IDEMPOTENCY_CONFLICT", "message": str(exc)})
+        except component_workspace.SchemaInvalid as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "REPORT_SCHEMA_INVALID", "message": str(exc), "issues": exc.issues})
+        except component_workspace.CleanupRequired as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "BINDING_CLEANUP_REQUIRED", "message": str(exc),
+                "cleanupPlan": exc.plan})
+        except component_workspace.CleanupStale as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_REVISION_CONFLICT", "message": str(exc)})
+        return JSONResponse(content={"code": 200, "message": "保存成功", "success": True,
+                                     "data": result})
+
+    @app.post("/smartReport/design/confirm")
+    async def smart_design_confirm(body: SmartDesignStateBody, user: str = Query("")) -> JSONResponse:
+        _require_identity(user)  # M03：生产未配认证 fail closed
+        ctx = build_access_context(user)
+        _design_guard(body.reportId, ctx.actor)
+        try:
+            result = workspace.confirm_draft(
+                body.reportId, actor=ctx.actor,
+                expected_row_version=int(body.expectedRowVersion),
+                request_id=body.requestId)
+        except sqlite_store.RowVersionConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_STATE_CONFLICT", "message": str(exc)})
+        except component_workspace.IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "IDEMPOTENCY_CONFLICT", "message": str(exc)})
+        return JSONResponse(content={"code": 200, "message": "已确认", "success": True,
+                                     "data": result})
+
+    @app.post("/smartReport/design/reopen")
+    async def smart_design_reopen(body: SmartDesignStateBody, user: str = Query("")) -> JSONResponse:
+        _require_identity(user)  # M03：生产未配认证 fail closed
+        ctx = build_access_context(user)
+        _design_guard(body.reportId, ctx.actor)
+        try:
+            result = workspace.reopen_draft(
+                body.reportId, actor=ctx.actor,
+                expected_row_version=int(body.expectedRowVersion),
+                request_id=body.requestId)
+        except sqlite_store.RowVersionConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_STATE_CONFLICT", "message": str(exc)})
+        except component_workspace.IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "IDEMPOTENCY_CONFLICT", "message": str(exc)})
+        return JSONResponse(content={"code": 200, "message": "已解锁", "success": True,
+                                     "data": result})
+
+    @app.post("/smartReport/design/restore")
+    async def smart_design_restore(body: SmartDesignRestoreBody, user: str = Query("")) -> JSONResponse:
+        _require_identity(user)  # M03：生产未配认证 fail closed
+        ctx = build_access_context(user)
+        _design_guard(body.reportId, ctx.actor)
+        try:
+            result = workspace.save_draft(
+                body.reportId, actor=ctx.actor,
+                expected_revision=int(body.expectedRevision),
+                expected_row_version=int(body.expectedRowVersion),
+                definition=None,
+                request_id=body.requestId,
+                change_comment=body.changeComment or f"历史恢复 v{body.sourceRevision}",
+                restore_of_revision=int(body.sourceRevision),
+                binding_cleanup=body.bindingCleanup,
+            )
+        except component_workspace.SourceRevisionNotFound:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": f"恢复来源修订不存在：v{body.sourceRevision}"})
+        except sqlite_store.VersionConflict as exc:
+            code = "REPORT_STATE_CONFLICT" if isinstance(exc, sqlite_store.RowVersionConflict) \
+                else "REPORT_REVISION_CONFLICT"
+            raise HTTPException(status_code=409, detail={"code": code, "message": str(exc)})
+        except component_workspace.ReportStateConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_STATE_CONFLICT", "message": str(exc)})
+        except component_workspace.IdempotencyConflict as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "IDEMPOTENCY_CONFLICT", "message": str(exc)})
+        except component_workspace.CleanupRequired as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "BINDING_CLEANUP_REQUIRED", "message": str(exc),
+                "cleanupPlan": exc.plan})
+        except component_workspace.CleanupStale as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "REPORT_REVISION_CONFLICT", "message": str(exc)})
+        except component_workspace.SchemaInvalid as exc:
+            raise HTTPException(status_code=422, detail={
+                "code": "REPORT_SCHEMA_INVALID", "message": str(exc), "issues": exc.issues})
+        return JSONResponse(content={"code": 200, "message": "恢复成功", "success": True,
+                                     "data": result})
+
+    @app.get("/smartReport/design/revision/get")
+    async def smart_design_revision_get(report_id: str, revision: int,
+                                        user: str = Query("")) -> JSONResponse:
+        _require_identity(user)
+        ctx = build_access_context(user)
+        _design_guard(report_id, ctx.actor)
+        record = _store.get_design_revision(report_id, int(revision))
+        if record is None:
+            raise HTTPException(status_code=404, detail={
+                "code": "REPORT_NOT_FOUND", "message": f"修订不存在：v{revision}"})
+        return JSONResponse(content={"code": 200, "message": "操作成功", "success": True, "data": {
+            "reportId": report_id, "revision": int(record["version"]),
+            "settings": record.get("settings") or {},
+            "definition": record.get("definition") or {},
+            "contentHash": record.get("content_hash"),
+            "changeSource": record.get("source"),
+            "restoredFrom": record.get("restored_from"),
+            "createdAt": record.get("created_at"),
+        }})
+
     # R3：追踪查询
     # ------------------------------------------------------------------
 
     @app.get("/api/traces/{trace_id}")
     async def get_trace(trace_id: str, user: str = Query("tester"),
                         afterSeq: int = 0, limit: int = 100) -> dict:
+        _require_identity(user)  # 二次补修第1关：生产读 fail closed
         data = trace_service.get_trace(trace_id, user)
         if data is None:
             run = _store.get_trace_run(trace_id)
@@ -955,11 +1397,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             raise HTTPException(status_code=422, detail={
                 "code": "PUBLICATION_INVALID", "message": "；".join(errors[:5])})
         now = clock.iso(clock.now())
-        count = len(_store.list_publications(report_id))
+        # 三次复审 R23：发布编号分配、插入快照与可选激活置于**同一短写事务**。
+        # 激活失败（rowcount=0）抛错回滚，不残留半条发布；activate=False 仅插入
+        # 非活动记录，语义与旧快照不变。两连接并发发布由事务串行化保证编号可区分。
         record = {
             "publication_id": f"pub-{uuid.uuid4().hex[:12]}",
             "report_id": report_id,
-            "label": f"R-{count + 1:03d}",
+            "label": None,
             "design_version": int(body.designVersion),
             "comment": body.comment,
             "author": user,
@@ -973,17 +1417,24 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             "enabled": bool(body.activate and body.enable),
             "created_at": now,
         }
-        if record["active"]:
-            conn_rows = _store.list_publications(report_id)
-        _store.insert_publication(record)
-        if record["active"]:
-            _store.activate_publication(report_id, record["publication_id"],
-                                        record["enabled"], now)
+        with _store.transaction() as conn:
+            count = _store.count_publications(report_id, conn=conn)
+            record["label"] = f"R-{count + 1:03d}"
+            _store.insert_publication(record, conn=conn)
+            if record["active"]:
+                activated = _store.activate_publication(
+                    report_id, record["publication_id"], record["enabled"], now, conn=conn)
+                if not activated:
+                    raise HTTPException(status_code=409, detail={
+                        "code": "PUBLICATION_ACTIVATE_FAILED",
+                        "message": "激活失败，本次发布已回滚"})
         view = _publication_view(_store.get_publication(record["publication_id"]))
         return {**view, "snapshot": record.get("snapshot") or {}}
 
     @app.get("/api/reports/{report_id}/publications")
     async def list_publications(report_id: str, user: str = Query("tester")) -> dict:
+        _require_identity(user)  # A1：生产读 fail closed
+
         workspace.get_report(report_id, user)
         return {"reportId": report_id,
                 "publications": [_publication_view(r, include_snapshot=True)
@@ -993,6 +1444,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     async def get_publication_detail(report_id: str, publication_id: str,
                                      user: str = Query("tester")) -> dict:
         """复审第九轮（E）：发布详情读服务端记录（含冻结快照定义）。"""
+        _require_identity(user)  # A1：生产读 fail closed
         workspace.get_report(report_id, user)
         record = _store.get_publication(publication_id)
         if record is None or record["report_id"] != report_id:
@@ -1005,17 +1457,36 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                                    body: ActivateBody, user: str = Query("tester")) -> dict:
         _require_identity(user)
         workspace.get_report(report_id, user)
-        record = _store.get_publication(publication_id)
-        if record is None or record["report_id"] != report_id:
-            raise HTTPException(status_code=404, detail={
-                "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在"})
         now = clock.iso(clock.now())
-        ok = _store.activate_publication(report_id, publication_id,
-                                         bool(body.enable), now)
-        if not ok:
-            raise HTTPException(status_code=404, detail={
-                "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在"})
-        view = _publication_view(_store.get_publication(publication_id))
+        with _store.transaction() as conn:
+            target = _store.get_publication(publication_id, conn=conn)
+            if target is None or target["report_id"] != report_id:
+                raise HTTPException(status_code=404, detail={
+                    "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在"})
+            # 切换历史发布时，前端显式传两个 null 表示用户看到的是无活动发布。
+            if (body.expectedActivePublicationId is not None
+                    or "expectedActiveEnabled" in body.model_fields_set):
+                current = _store.active_publication(report_id, conn=conn)
+                current_id = current["publication_id"] if current else None
+                if current_id != body.expectedActivePublicationId:
+                    raise HTTPException(status_code=409, detail={
+                        "code": "ACTIVE_PUBLICATION_CHANGED",
+                        "message": "当前活动发布已变化，请刷新核对后重新确认"})
+                if (body.expectedActiveEnabled is not None
+                        and (current is None or bool(current["enabled"]) != body.expectedActiveEnabled)):
+                    raise HTTPException(status_code=409, detail={
+                        "code": "ENABLE_STATE_CHANGED",
+                        "message": "当前发布的启用状态已变化，请刷新核对后重新确认"})
+            if body.expectedEnabled is not None and bool(target["enabled"]) != body.expectedEnabled:
+                raise HTTPException(status_code=409, detail={
+                    "code": "ENABLE_STATE_CHANGED",
+                    "message": "该发布的启用状态已变化，请刷新核对后重新确认"})
+            ok = _store.activate_publication(report_id, publication_id,
+                                             bool(body.enable), now, conn=conn)
+            if not ok:
+                raise HTTPException(status_code=404, detail={
+                    "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在"})
+            view = _publication_view(_store.get_publication(publication_id, conn=conn))
         return {**view, "switchedAt": now}
 
     @app.post("/api/reports/{report_id}/simulation-runs")
@@ -1023,21 +1494,31 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                                    user: str = Query("tester")) -> dict:
         _require_identity(user)
         workspace.get_report(report_id, user)
-        record = _store.get_publication(body.publicationId) if body.publicationId else \
-            _store.active_publication(report_id)
-        if record is None or record["report_id"] != report_id:
-            raise HTTPException(status_code=404, detail={
-                "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在，无法发起运行"})
-        if not record.get("enabled"):
-            raise HTTPException(status_code=409, detail={
-                "code": "PUBLICATION_DISABLED", "message": "当前发布未启用执行"})
         from app.services.simulation_runner import new_run_id, run_publication_snapshot
         run_id = new_run_id()
         now = clock.iso(clock.now())
-        _store.insert_simulation_run({
-            "run_id": run_id, "snapshot_id": record["publication_id"],
-            "report_id": report_id, "status": "running",
-            "created_at": now, "trigger_mode": "manual"})
+        # 领取运行与启停/切换串行。只在事务内登记，计算和归档在提交后执行。
+        with _store.transaction() as conn:
+            if body.publicationId:
+                record = _store.get_publication(body.publicationId, conn=conn)
+            else:
+                record = _store.active_publication(report_id, conn=conn)
+            if record is None or record["report_id"] != report_id:
+                raise HTTPException(status_code=404, detail={
+                    "code": "PUBLICATION_NOT_FOUND", "message": "发布快照不存在，无法发起运行"})
+            if (body.expectedActivePublicationId is not None
+                    and (record["publication_id"] != body.expectedActivePublicationId
+                         or not record["active"])):
+                raise HTTPException(status_code=409, detail={
+                    "code": "ACTIVE_PUBLICATION_CHANGED",
+                    "message": "当前活动发布已变化，请重新确认后运行"})
+            if not record["enabled"]:
+                raise HTTPException(status_code=409, detail={
+                    "code": "PUBLICATION_DISABLED", "message": "当前发布未启用执行"})
+            _store.insert_simulation_run({
+                "run_id": run_id, "snapshot_id": record["publication_id"],
+                "report_id": report_id, "status": "running",
+                "created_at": now, "trigger_mode": "manual"}, conn=conn)
         snapshot_for_run = {**(record.get("snapshot") or {}),
                             "publicationId": record["publication_id"],
                             "designVersion": int(record["design_version"])}
@@ -1059,11 +1540,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     @app.get("/api/reports/{report_id}/simulation-runs")
     async def list_simulation_runs(report_id: str, user: str = Query("tester")) -> dict:
+        _require_identity(user)  # 二次补修第1关：生产读 fail closed
         workspace.get_report(report_id, user)
         return {"reportId": report_id, "runs": _store.list_simulation_runs(report_id)}
 
     @app.get("/api/reports/{report_id}/simulation-runs/{run_id}")
     async def get_simulation_run(report_id: str, run_id: str, user: str = Query("tester")) -> dict:
+        _require_identity(user)  # A1：生产读 fail closed
+
         workspace.get_report(report_id, user)
         record = _store.get_simulation_run(run_id)
         if record is None or record["report_id"] != report_id:

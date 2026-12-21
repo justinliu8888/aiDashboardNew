@@ -1247,6 +1247,8 @@ def test_applied_cross_midnight_keeps_window(tmp_path, monkeypatch):
 
 
 def test_preview_does_not_mutate_canvas_supply(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")  # 夹具自足（20261220 E2）：先于 app.main 导入（模块级 create_app 读环境）
     """复验 3（真实 Chrome）：预览打开后关闭不污染画布供数；应用后与已验证预览一致。
 
     pytest 外壳在本进程内启动隔离 uvicorn（动态端口、临时库、同源渲染地址），
@@ -1837,6 +1839,8 @@ def test_applied_cross_midnight_keeps_window(tmp_path, monkeypatch):
 
 
 def test_preview_does_not_mutate_canvas_supply(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")  # 夹具自足（20261220 E2）：先于 app.main 导入（模块级 create_app 读环境）
     """复验 3（真实 Chrome）：预览打开后关闭不污染画布供数；应用后与已验证预览一致。
 
     pytest 外壳在本进程内启动隔离 uvicorn（动态端口、临时库、同源渲染地址），
@@ -2194,6 +2198,8 @@ def test_skipped_preview_revalidate(tmp_path, monkeypatch):
 
 
 def test_preview_same_component(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")  # 夹具自足（20261220 E2）：先于 app.main 导入（模块级 create_app 读环境）
     """P1-1（真实 Chrome）：同一组件预览三时点——打开前/打开时/关闭后画布
     完整数据不变；应用刷新后实际图表序列与已验证预览逐项一致。"""
     import socket
@@ -2304,6 +2310,8 @@ def test_static_noop_apply(tmp_path, monkeypatch):
 
 
 def test_bound_preview_parity(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")  # 夹具自足（20261220 E2）：先于 app.main 导入（模块级 create_app 读环境）
     """复验补充 1（真实 Chrome）：已有合法绑定的折线图只改颜色——后台试渲染、
     弹窗、确认刷新后三者从 ECharts 实例取完整时间轴+序列逐项一致，绑定保持。"""
     import socket

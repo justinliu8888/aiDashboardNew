@@ -29,9 +29,10 @@ test('tailDiff: 末点差异被定位', () => {
   assert.equal(A.tailDiffFailIndex(a, b), 2);
 });
 
-test('effectiveSeriesColor: itemStyle优先于lineStyle', () => {
+// R27/R36：曲线主体取stroke，不能用点的fill证明曲线颜色。
+test('effectiveSeriesColor: lineStyle优先于itemStyle', () => {
   const s = { itemStyle: { color: '#111111' }, lineStyle: { color: '#222222' } };
-  assert.equal(A.effectiveSeriesColor(s), '#111111');
+  assert.equal(A.effectiveSeriesColor(s), '#222222');
   assert.equal(A.effectiveSeriesColor({ lineStyle: { color: '#222222' } }), '#222222');
   assert.equal(A.effectiveSeriesColor({}, '#global'), '#global');
 });

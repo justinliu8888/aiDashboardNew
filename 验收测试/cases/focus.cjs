@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const kit = require('../lib/driver-kit.cjs');
+const assertions = require('../lib/assertions.cjs');
 
 const CASE = kit.argOf('--case') || '';
 const EVIDENCE = kit.argOf('--evidence-dir') || '/tmp/focus-evidence';
@@ -28,7 +29,7 @@ function rec(results, name, ok, detail, requirement, expected) {
 function shotFor(meta) {
   return async (step, phase, purpose) => {
     if (!currentPage) return;
-    return kit.makeShooter(currentPage, EVIDENCE, meta)(step, phase, purpose);
+    return kit.makeShooter(currentPage, EVIDENCE, { ...meta, reportId: await kit.activeId(currentPage) })(step, phase, purpose);
   };
 }
 async function remoteState(page) {
@@ -129,13 +130,28 @@ async function caseM8Display(browser, results, meta, shot) {
     `version=${stateAfterBad.version}`, 'P01');
   await shot('02', 'proposal_preview', '非法键候选被拒');
 
-  // --- 候选B：合法键 text.style.backgroundColor ---
+  // --- 候选B：真实两块夹具上的完整八项合法修改（含整体背景/字号） ---
   const good = JSON.parse(JSON.stringify(target));
-  good.custom.items[2].text.style.backgroundColor = '#eeeeee';
+  const [left, , noteGood] = good.custom.items;
+  left.type = 'line'; left.showTitle = false;
+  left.options.yAxis.name = '温度℃';
+  left.options.series[0].type = 'line';
+  left.options.series[0].lineStyle = { ...left.options.series[0].lineStyle, width: 3, color: '#e02020' };
+  noteGood.text.style = { ...noteGood.text.style, backgroundColor: '#eeeeee', fontSize: 18 };
+  noteGood.text.blocks.forEach(block => { delete block.style.fontSize; });
+  noteGood.text.blocks[0].content = '离线样例';
+  const candidateState = JSON.parse(JSON.stringify(base));
+  candidateState.template.sections[0] = good;
+  function judgeStage(value, stage) {
+    for (const [key, ok] of Object.entries(assertions.m8Judge(base, value))) {
+      rec(results, `M8DC.${stage}.${key}`, ok, `actual=${ok}`, 'R34/R36');
+    }
+  }
+  judgeStage(candidateState, '候选');
   await kit.seedTurns([{ content: JSON.stringify({
     kind: 'candidate', reply: '已把说明组件整体背景改为浅灰。请预览确认。', summary: '说明整体背景浅灰#eeeeee',
     componentAfter: good }) }]);
-  const rGood = await kit.sendViaUI(page, '把右边说明组件整体背景改为浅灰#eeeeee');
+  const rGood = await kit.sendViaUI(page, '左图改折线，第一条线红色，纵轴温度℃，说明整体背景#eeeeee、字号18、第一段离线样例，隐藏左图标题，线宽3');
   rec(results, 'M8DC.合法键候选出草案', !!rGood.pending,
     rGood.pending ? `r${rGood.pending.proposalRevision}` : `status=${rGood.authority && rGood.authority.status}`, 'P01');
   if (!rGood.pending) {
@@ -146,25 +162,30 @@ async function caseM8Display(browser, results, meta, shot) {
   const preview = await kit.previewPending(page);
   rec(results, 'M8DC.合法候选真实渲染', !!(preview && preview.verification && preview.verification.status === 'rendered'),
     preview && preview.verification ? preview.verification.status : '无预览', 'P01/K14');
-  await shot('03', 'proposal_preview', '合法候选预览');
-  await kit.applyPending(page);
+  const applied = await kit.applyPending(page, 20000, { onPreview: () => shot('03', 'proposal_preview', '合法完整八项候选真实预览弹窗') });
+  rec(results, 'M8DC.Apply回执与权威版本一致', applied.receiptVerified, JSON.stringify(applied), 'R35');
   const after = await remoteState(page);
+  judgeStage(after, '应用后');
+  await shot('04', 'applied', '应用后（尚未刷新）');
   const note = after.template.sections[0].custom.items.find(i => i.id === 'cust-note');
   rec(results, 'M8DC.应用后backgroundColor落库',
     note && note.text && note.text.style && note.text.style.backgroundColor === '#eeeeee',
     `style=${JSON.stringify((note.text || {}).style || {})}`, 'P01');
   await kit.reloadAndSettle(page);
+  judgeStage(await remoteState(page), '刷新后');
   const cs = await page.evaluate(() => {
     const note = document.querySelector('.paper-component[data-component-id="comp-a"] [data-item-id="cust-note"] .report-text, .paper-component[data-select="comp-a"] [data-item-id="cust-note"] .report-text');
-    if (!note) return { found: false, backgroundColor: null };
-    return { found: true, backgroundColor: getComputedStyle(note).backgroundColor };
+    if (!note) return { found: false, backgroundColor: null, fontSizes: [] };
+    return { found: true, backgroundColor: getComputedStyle(note).backgroundColor,
+      fontSizes: [...note.querySelectorAll('.report-text-block')].map(b => getComputedStyle(b).fontSize) };
   });
   rec(results, 'M8DC.刷新后computed为rgb(238,238,238)', !!(cs && cs.found && cs.backgroundColor === 'rgb(238, 238, 238)'),
     `computed=${cs ? cs.backgroundColor : null}`, 'T04/R27');
+  rec(results, 'M8DC.刷新后两段文字实际均为18px', cs.fontSizes.length === 2 && cs.fontSizes.every(v => v === '18px'),
+    JSON.stringify(cs.fontSizes), 'R34');
   const rightNow = after.template.sections[0].custom.items.find(i => i.id === 'cust-right');
   const rightBase = base.template.sections[0].custom.items.find(i => i.id === 'cust-right');
   rec(results, 'M8DC.无关右图整卡不变', JSON.stringify(rightNow) === JSON.stringify(rightBase), '整卡比对', '共同不变项');
-  await shot('04', 'applied', '应用后');
   await shot('05', 'reopened', '刷新后');
   await context.close();
 }
@@ -182,6 +203,75 @@ async function switchToReportViaUI(page, reportId) {
   await page.waitForSelector(`[data-action="demo"][data-id="${reportId}"]`, { timeout: 15000 });
   await page.click(`[data-action="demo"][data-id="${reportId}"]`);
   await page.waitForSelector('.paper-component[data-select="comp-a"]', { timeout: 20000 });
+}
+
+// 真网络错误/解析事件到达真实handler；仅持有响应，不替换产品回调或业务判断。
+async function lateErrorBranch(browser, results, meta, shot, kind, step) {
+  const a = await kit.api('POST', '/api/reports', { name: `IO08-${kind}-A`, template: TEMPLATE, owner: 'tester' });
+  const b = await kit.api('POST', '/api/reports', { name: `IO08-${kind}-B`, template: TEMPLATE, owner: 'tester' });
+  const { context, page } = await kit.openReportPage(browser, a.reportId);
+  const barrier = { aEntered: false, aReleased: false, bEntered: false };
+  let releaseA, releaseB;
+  const holdA = new Promise(r => { releaseA = r; });
+  const holdB = new Promise(r => { releaseB = r; });
+  try {
+    await page.evaluate(() => {
+      const original = streamComponentChat;
+      window.__lateCallbacks = [];
+      streamComponentChat = (rid, payload, handlers) => original(rid, payload, {
+        ...handlers,
+        onHttpError: error => {
+          window.__lateCallbacks.push({ kind: 'http', rid, active: state.activeReportId });
+          return handlers.onHttpError?.(error);
+        },
+        onParseError: error => {
+          window.__lateCallbacks.push({ kind: 'parse', rid, active: state.activeReportId });
+          return handlers.onParseError?.(error);
+        },
+      });
+    });
+    await page.route('**/component/chat/stream', async route => {
+      if (route.request().url().includes(`/reports/${a.reportId}/`)) {
+        barrier.aEntered = true;
+        await holdA;
+        await route.fulfill(kind === 'http'
+          ? { status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INJECTED_STREAM_500', message: '注入的迟到HTTP错误' }) }
+          : { status: 200, contentType: 'text/event-stream', body: 'event: model_output_delta\ndata: {BAD_JSON}\n\n' });
+        barrier.aReleased = true;
+      } else {
+        barrier.bEntered = true;
+        const response = await route.fetch(); // B业务真实执行，响应扣住以保持新执行processing。
+        await holdB;
+        await route.fulfill({ response });
+      }
+    });
+    await kit.selectCard(page, 'comp-a');
+    await page.fill('#chat-input', '把第一条曲线改成紫色'); await page.press('#chat-input', 'Enter');
+    await kit.waitFor(() => barrier.aEntered, 15000, 50, { required: true, what: 'A错误响应已进入屏障' });
+    await switchToReportViaUI(page, b.reportId);
+    await kit.selectCard(page, 'comp-a');
+    await page.fill('#chat-input', '把第一条曲线改成绿色'); await page.press('#chat-input', 'Enter');
+    await kit.waitFor(async () => barrier.bEntered && await page.evaluate(() => ensureReportAssistant().component.status === 'processing'),
+      20000, 50, { required: true, what: 'B新执行已开始' });
+    const before = await observePage(page);
+    releaseA();
+    await kit.waitFor(async () => page.evaluate(({ rid, kind }) => window.__lateCallbacks.some(c => c.rid === rid && c.kind === kind),
+      { rid: a.reportId, kind }), 10000, 50, { required: true, what: 'A旧错误真实到达handler' });
+    const callbacks = await page.evaluate(() => window.__lateCallbacks);
+    const after = await observePage(page);
+    rec(results, `IO08.${kind}.A进入→B执行→A错误释放并到达真实handler`,
+      barrier.aEntered && barrier.aReleased && callbacks.some(c => c.rid === a.reportId && c.active === b.reportId && c.kind === kind),
+      JSON.stringify({ barrier, callbacks }), 'R33');
+    rec(results, `IO08.${kind}.B完整页面状态不变且新执行未被清理`,
+      before.status === 'processing' && !!before.activeStream && JSON.stringify(before) === JSON.stringify(after),
+      JSON.stringify({ before, after }), 'R32/R33');
+    await shot(step, 'applied', `B新执行保留（A迟到${kind}回调已拒绝）`);
+  } finally {
+    releaseA(); releaseB();
+    // 先等持有的真实B响应完成，避免关context时route.fetch被中断造成未处理拒绝。
+    await page.unrouteAll({ behavior: 'wait' });
+    await context.close();
+  }
 }
 
 async function caseIO08(browser, results, meta, shot) {
@@ -265,7 +355,6 @@ async function caseIO08(browser, results, meta, shot) {
   await page2.goto(`${kit.BASE()}/?report=${a.reportId}`, { waitUntil: 'networkidle', timeout: 30000 });
   await page2.waitForSelector('.paper-component[data-select="comp-a"]', { timeout: 20000 });
   await kit.selectCard(page2, 'comp-a');
-  await kit.api('POST', '/api/system/test-support/arm-chunked-generation', { delayMs: 50, holdMs: 4000 });
   let cmid2 = null;
   const cmid2Listener = (r) => {
     if (r.url().includes('/component/chat/stream')) {
@@ -274,13 +363,15 @@ async function caseIO08(browser, results, meta, shot) {
   };
   page2.on('request', cmid2Listener);
   const barrier2 = { entered: 0, released: 0 };
+  let releaseReconcile;
+  const holdReconcile = new Promise(resolve => { releaseReconcile = resolve; });
   await page2.route('**/component/chat/stream', async (route) => {
     await route.fulfill({ status: 200, contentType: 'text/event-stream',
       body: 'event: stage\nid: t:1\ndata: {"stage":"context_loaded","status":"ok"}\n\n' });
   });
   await page2.route('**/component/requests/by-message/*', async (route) => {
     barrier2.entered += 1;
-    await new Promise(r => setTimeout(r, 2500));
+    await holdReconcile;
     barrier2.released += 1;
     await route.fulfill({ status: 500, contentType: 'application/json',
       body: JSON.stringify({ code: 'INJECTED_500', message: '注入的状态核对失败' }) });
@@ -290,6 +381,7 @@ async function caseIO08(browser, results, meta, shot) {
   await kit.waitFor(async () => (barrier2.entered >= 1 ? true : null), 15000, 100,
     { what: '分支2屏障进入（reconcile发起）', required: true });
   await switchToReportViaUI(page2, b.reportId);
+  releaseReconcile();
   await kit.waitFor(async () => (barrier2.released >= 1 ? true : null), 8000, 100,
     { what: '分支2屏障释放', required: true });
   await page2.waitForTimeout(800);
@@ -306,67 +398,9 @@ async function caseIO08(browser, results, meta, shot) {
   await page.close();
   await page2.close();
 
-  // ---- 分支3：stream HTTP错误（stream响应500）→ onHttpError 守卫 ----
-  const page3 = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-  currentPage = page3;
-  await page3.goto(`${kit.BASE()}/?report=${a.reportId}`, { waitUntil: 'networkidle', timeout: 30000 });
-  await page3.waitForSelector('.paper-component[data-select="comp-a"]', { timeout: 20000 });
-  await kit.selectCard(page3, 'comp-a');
-  // stream POST 直接返回500 → 前端 onHttpError（非reconcile路径）
-  let streamBlocked = false;
-  await page3.route('**/component/chat/stream', async (route) => {
-    streamBlocked = true;
-    await route.fulfill({ status: 500, contentType: 'application/json',
-      body: JSON.stringify({ code: 'INJECTED_STREAM_500', message: '注入的流式HTTP错误' }) });
-  });
-  await page3.fill('#chat-input', '把第一条曲线改成紫色');
-  await page3.press('#chat-input', 'Enter');
-  await page3.waitForTimeout(2500);   // onHttpError应已发生
-  const aPageAfterHttpErr = await observePage(page3);
-  rec(results, 'IO08.分支3.stream HTTP错误由onHttpError记录（本页错误可见）',
-    aPageAfterHttpErr.status === 'idle' && !aPageAfterHttpErr.activeStream &&
-    (aPageAfterHttpErr.messages || []).some(m => /注入的流式HTTP错误|INJECTED_STREAM_500/.test(m.text || '')),
-    JSON.stringify({ status: aPageAfterHttpErr.status,
-                     msgs: (aPageAfterHttpErr.messages || []).map(m => m.text).slice(-2) }).slice(0, 200),
-    'R23/P03', 'onHttpError分支真实触发证据');
-  // 该错误发生在本页（A），切到B后不得把A的错误append进B
-  await switchToReportViaUI(page3, b.reportId);
-  await page3.waitForTimeout(1200);
-  const bAfter3Page = await observePage(page3);
-  rec(results, 'IO08.分支3.A的HTTP错误不写入B（页面观测）',
-    (bAfter3Page.messages || []).every(m => !/INJECTED_STREAM_500|注入的流式HTTP错误/.test(m.text || '')),
-    `B msgs=${bAfter3Page.messages.length}`, 'P03');
-  await shot('03', 'applied', 'B页（stream HTTP错误分支后零污染）');
-  await page3.close();
-
-  // ---- 分支4：流解析错误（坏JSON事件）→ onParseError 守卫 ----
-  const page4 = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
-  currentPage = page4;
-  await page4.goto(`${kit.BASE()}/?report=${a.reportId}`, { waitUntil: 'networkidle', timeout: 30000 });
-  await page4.waitForSelector('.paper-component[data-select="comp-a"]', { timeout: 20000 });
-  await kit.selectCard(page4, 'comp-a');
-  let parseInjected = false;
-  await page4.route('**/component/chat/stream', async (route) => {
-    parseInjected = true;
-    await route.fulfill({ status: 200, contentType: 'text/event-stream',
-      body: 'event: model_output_delta\nid: t:1\ndata: {"channel":"content","text":BAD_JSON}\n\n' });
-  });
-  await page4.fill('#chat-input', '把第一条曲线改成青色');
-  await page4.press('#chat-input', 'Enter');
-  await page4.waitForTimeout(2000);
-  const aAfterParse = await observePage(page4);
-  rec(results, 'IO08.分支4.流解析错误真实注入并进入结果核对',
-    parseInjected && (aAfterParse.messages || []).some(m => /无法解析|结果核对/.test(m.text || '')),
-    `msgs=${JSON.stringify((aAfterParse.messages || []).map(m => m.text).slice(-2)).slice(0, 160)}`,
-    'R23/P03', 'onParseError分支真实触发证据');
-  await switchToReportViaUI(page4, b.reportId);
-  await page4.waitForTimeout(1200);
-  const bAfter4Page = await observePage(page4);
-  rec(results, 'IO08.分支4.解析错误不写入B（页面观测）',
-    (bAfter4Page.messages || []).every(m => !/无法解析/.test(m.text || '')),
-    `B msgs=${bAfter4Page.messages.length}`, 'P03');
-  await shot('04', 'applied', 'B页（解析错误分支后零污染）');
-  await page4.close();
+  // 分支3/4在B新执行开始后释放A错误，断言真实handler进入及完整页面不变。
+  await lateErrorBranch(browser, results, meta, shot, 'http', '03');
+  await lateErrorBranch(browser, results, meta, shot, 'parse', '04');
 }
 
 // ---------------------------------------------------------------------------
@@ -602,19 +636,45 @@ async function caseCT08Recovery(browser, results, meta, shot) {
       rec(results, '分支4.同questionId缺字段按权威补全（target/base）',
         !!filled && !!filled.targetId && filled.baseVersion !== undefined && filled.targetId === 'comp-a',
         JSON.stringify(filled), 'R24', '同ID补全request/target/base/conditions');
-      // 固定补答完成 → 旧sync晚到不得复活问题
-      const r2 = await kit.sendViaUI(page, '第一段', 60000);
-      if (r2.pending) await kit.applyPending(page);
-      await kit.waitFor(async () => page.evaluate(() => ensureReportAssistant().component.status === 'idle'), 30000,
-        200, { what: '任务完成回idle', required: true });
-      const beforeLateSync = await page.evaluate(() => ensureReportAssistant().component.pendingQuestion);
-      await page.evaluate(id => syncAgentSession(id), r4rep.reportId);   // 旧/晚到同步（真实调用点）
-      await page.waitForTimeout(800);
-      const afterLateSync = await page.evaluate(() => ensureReportAssistant().component.pendingQuestion);
-      rec(results, '分支4.已完成任务后旧sync晚到不复活问题',
-        afterLateSync === null && beforeLateSync === null,
-        `before=${JSON.stringify(beforeLateSync)} after=${JSON.stringify(afterLateSync)}`,
-        'R24', '终态问题不复活');
+      // 取得WAITING快照但暂不交给页面；只持有首个GET，后续补答准备/同步正常放行。
+      let releaseSync;
+      const heldSync = new Promise(resolve => { releaseSync = resolve; });
+      const syncBarrier = { entered: false, released: false, snapshot: null };
+      await page.route('**/component/session?**', async route => {
+        if (syncBarrier.entered) return route.continue();
+        syncBarrier.entered = true;
+        const response = await route.fetch();
+        syncBarrier.snapshot = await response.json();
+        await heldSync;
+        await route.fulfill({ response });
+        syncBarrier.released = true;
+      });
+      await page.evaluate(id => { window.__heldOldSync = syncAgentSession(id); }, r4rep.reportId);
+      await kit.waitFor(() => !!syncBarrier.snapshot, 10000, 50,
+        { required: true, what: '完成前旧WAITING快照已持有' });
+      rec(results, '分支4.旧同步持有的是完成前原问题快照',
+        syncBarrier.snapshot.activeRequest?.status === 'WAITING_CLARIFICATION'
+        && syncBarrier.snapshot.activeRequest?.question?.questionId === filled.questionId,
+        JSON.stringify({ status: syncBarrier.snapshot.activeRequest?.status, questionId: filled.questionId }), 'R32');
+      try {
+        const r2 = await kit.sendViaUI(page, '第一段', 60000);
+        rec(results, '分支4.补答到达待应用草案', !!r2.pending, JSON.stringify(r2.pending), 'R32');
+        if (r2.pending) {
+          const applied = await kit.applyPending(page);
+          rec(results, '分支4.完成Apply权威回执', applied.receiptVerified, JSON.stringify(applied), 'R32/R35');
+        }
+        await kit.waitFor(async () => page.evaluate(() => ensureReportAssistant().component.status === 'idle'), 30000,
+          100, { what: '任务完成回idle', required: true });
+        const beforeLateSync = await observePage(page);
+        releaseSync();
+        await page.evaluate(() => window.__heldOldSync);
+        const afterLateSync = await observePage(page);
+        rec(results, '分支4.完成后旧WAITING响应晚到不恢复问题/草案/消息',
+          !!r2.pending && beforeLateSync.pendingQuestion === null && beforeLateSync.pending === null
+          && JSON.stringify(beforeLateSync) === JSON.stringify(afterLateSync),
+          JSON.stringify({ beforeLateSync, afterLateSync, entered: syncBarrier.entered, released: syncBarrier.released }),
+          'R32', '完成前快照→补答/Apply完成→释放旧同步→页面状态不变');
+      } finally { releaseSync(); await page.unroute('**/component/session?**'); }
       await shot('11', 'applied', '分支4完成+晚到同步后');
     }
     await page.close();

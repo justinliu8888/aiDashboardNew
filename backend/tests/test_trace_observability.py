@@ -68,8 +68,9 @@ def test_trace_isolation_and_access(tmp_path, monkeypatch):
     env = build_api(tmp_path, monkeypatch)
     mine = env.client.post("/api/reports", json={
         "name": "我的", "template": browser_template()}).json()
-    other = env.client.post("/api/reports", json={
-        "name": "他人的", "template": browser_template(), "owner": "someone-else"}).json()
+    # A1 修复后 body.owner 不再覆盖认证身份：他人报表用他人可信身份创建
+    other = env.client.post("/api/reports", params={"user": "someone-else"}, json={
+        "name": "他人的", "template": browser_template()}).json()
 
     r1 = chat(env.client, mine["reportId"], "把第一段文字改成蓝色", msg_id="m-iso-1")
     r2 = chat(env.client, other["reportId"], "显示昨日温度趋势，使用模拟数据",

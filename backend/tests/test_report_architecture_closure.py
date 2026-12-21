@@ -773,6 +773,8 @@ def test_design_history(tmp_path, monkeypatch):
 # ===========================================================================
 
 def test_simulation_publish_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")  # 夹具自足（20261220 E2）：先于 app.main 导入（模块级 create_app 读环境）
     """E1–E3：HTTP 发布模拟快照、发起运行、改草稿、切换发布、读回原运行；
     必填缺失拒绝发布、运行固定旧快照。"""
     monkeypatch.chdir(tmp_path)
@@ -786,16 +788,18 @@ def test_simulation_publish_run(tmp_path, monkeypatch):
                         raise_server_exceptions=False)
     v1 = client.get("/api/reports/rpt-pub", params={"user": "tester"}).json()
     template = v1["template"]
-    # 结构错误拒绝：悬空引用 → 保存为设计 v2 后发布 designVersion=2 → 422
+    # 发布预检负例（20261220 按现行契约改写）：A 批统一保存已把「引用指向从未
+    # 存在的槽位」定为保存期结构错误（422，由 CAP.W07/schema-ref 节点断言）。
+    # 本节点负例改用「必填槽位未绑定」：草稿可存（WARNING），发布预检 422。
     broken = json.loads(json.dumps(template))
-    broken["sections"][0]["slotReferences"] = [
-        {"path": [], "slot": "chart", "slotId": "ghost", "targetType": "line"}]
-    client.post("/api/reports/rpt-pub/definitions", params={"user": "tester"},
-                json={"template": broken, "baseVersion": 1, "summary": "坏定义"})
+    broken["sections"][0].pop("dataBindings", None)
+    saved_broken = client.post("/api/reports/rpt-pub/definitions", params={"user": "tester"},
+                               json={"template": broken, "baseVersion": 1, "summary": "必填未绑定"})
+    assert saved_broken.status_code == 200, saved_broken.text[:200]
     assert env["store"].get_report("rpt-pub")["current_version"] == 2
     bad = client.post("/api/reports/rpt-pub/publications", params={"user": "tester"},
-                      json={"designVersion": 2, "comment": "坏结构"})
-    assert bad.status_code == 422, f"悬空引用必须 422：{bad.status_code} {bad.text[:160]}"
+                      json={"designVersion": 2, "comment": "必填未绑定"})
+    assert bad.status_code == 422, f"必填未绑定必须 422：{bad.status_code} {bad.text[:160]}"
     bad_body = bad.json()
     bad_detail = bad_body.get("detail") if isinstance(bad_body.get("detail"), dict) else bad_body
     assert bad_detail.get("code") == "PUBLICATION_INVALID", bad_body
@@ -813,7 +817,8 @@ def test_simulation_publish_run(tmp_path, monkeypatch):
                       json={"publicationId": pub1["publicationId"]})
     assert run.status_code == 200, run.text[:300]
     run1 = run.json()
-    assert run1["status"] in {"completed", "completed_with_failures"}
+    assert run1["status"] == "completed", f"R25（01）：正常运行必须 completed 且失败列表为空（实际 {run1['status']}）"
+    assert run1["failures"] == [], "R25（01）：正常运行失败列表必须为空数组"
     assert run1["publicationId"] == pub1["publicationId"]
     # 改草稿（v2）+ 再发布 v2 并切换
     v2_template = json.loads(json.dumps(template))
@@ -831,7 +836,7 @@ def test_simulation_publish_run(tmp_path, monkeypatch):
     # 读回原运行：仍固定旧快照（设计 v1、原 publicationId）
     back = client.get(f"/api/reports/rpt-pub/simulation-runs/{run1['runId']}",
                       params={"user": "tester"}).json()
-    assert back["status"] in {"completed", "completed_with_failures"}
+    assert back["status"] == "completed", f"R25（01）：读回原运行必须 completed（实际 {back['status']}）"
     assert back["snapshot_id"] == pub1["publicationId"]
     assert back["publication"]["designVersion"] == 1
     # 快照未被草稿修改覆盖：R-001 快照定义仍是 v1 内容
@@ -855,8 +860,8 @@ def test_simulation_publish_run(tmp_path, monkeypatch):
     # 服务重启可查（重开 Store）
     env["store"].close()
     fresh = Store(env["settings"].session_db_path)
-    assert fresh.get_simulation_run(run1["runId"])["status"] in {
-        "completed", "completed_with_failures"}
+    assert fresh.get_simulation_run(run1["runId"])["status"] == "completed", \
+        "R25（01）：重开 Store 读回必须 completed"
     assert len(fresh.list_publications("rpt-pub")) == 2
     fresh.close()
 
@@ -1375,8 +1380,102 @@ def test_request_recovery_stop_before_candidate_write(tmp_path, monkeypatch):
         proposals = store.list_requests_for_report("rpt-stop2")
         assert store.get_report("rpt-stop2")["current_version"] == 1, "版本不变"
         session = store.get_or_create_session("rpt-stop2", "component",
-                                              clock.iso(clock.now()))
+                                              clock.iso(clock.now()), user="tester")
         assert store.current_proposal(session, "component") is None, "无新候选"
+    finally:
+        TEST_HOOKS["before_publish"] = None
+        release.set()
+
+
+def test_stop_repeat_and_after_terminal_preserved(tmp_path, monkeypatch):
+    """C3（20261220 任务书）：重复停止与终态后停止——
+    已完成后停止：保留既有终态、候选与版本，不把成功改判为已停止；
+    重复停止：不重复提交、不产生额外候选/消息/版本，已停止请求保持 STOPPED。"""
+    import threading
+    monkeypatch.chdir(tmp_path)
+    env = make_env(tmp_path, monkeypatch)
+    store = env["store"]
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    client = TestClient(create_app(settings=env["settings"], store=store,
+                                   renderer=AlwaysOkRenderer()),
+                        raise_server_exceptions=False)
+    component = bound_line_component()
+    store.create_report("rpt-stop3", "重复与终态停止", "tester",
+                        template_with(component), clock.iso(clock.now()))
+
+    # ---- 场景1：COMPLETED 后再停止——终态/候选/版本保留 ----
+    send(env, "rpt-stop3", "改成红色", "m-done")
+    session = store.get_or_create_session("rpt-stop3", "component",
+                                          clock.iso(clock.now()), user="tester")
+    proposal = store.current_proposal(session, "component")
+    assert proposal is not None, "已完成请求留有候选"
+    done_req = next(r for r in store.list_requests_for_report("rpt-stop3")
+                    if r["original_msg_id"] == "m-done")
+    assert done_req["status"] == "COMPLETED", done_req["status"]
+    stop_after = client.post(
+        f"/api/reports/rpt-stop3/component/requests/{done_req['request_id']}/stop",
+        params={"user": "tester"})
+    assert stop_after.status_code == 200, stop_after.text[:200]
+    assert stop_after.json()["status"] == "COMPLETED", "终态后停止返回既有终态"
+    assert stop_after.json()["stopRequested"] is True
+    assert store.get_request(done_req["request_id"])["status"] == "COMPLETED", \
+        "成功结果不得改判为已停止"
+    assert store.get_proposal(proposal["proposal_id"])["status"] == "WAITING_CONFIRMATION", \
+        "候选保留原状（未被停止改写）"
+    assert int(store.get_report("rpt-stop3")["current_version"]) == 1, "终态后停止零版本"
+
+    # ---- 场景2：在途请求停止 → 重复停止同一请求 ----
+    from app.services.report_agent import TEST_HOOKS
+    pause = threading.Event()
+    release = threading.Event()
+
+    def barrier(payload):
+        pause.set()
+        assert release.wait(timeout=30), "测试钩子等待释放超时"
+
+    TEST_HOOKS["before_publish"] = barrier
+    try:
+        script_candidate(env, json.loads(json.dumps(component)),
+                         supply={"period": "yesterday"})
+        outcome: dict[str, dict] = {}
+
+        def _run() -> None:
+            outcome["result"] = asyncio.run(env["agent"].handle_message(
+                "rpt-stop3", "tester", {"message": "改成蓝色", "clientMessageId": "m-late2",
+                                        "targetId": "comp-a"}))
+
+        worker = threading.Thread(target=_run)
+        worker.start()
+        assert pause.wait(timeout=30), "未到达候选写入前暂停点"
+        pending_req = next(r for r in store.list_requests_for_report("rpt-stop3")
+                           if r["status"] == "PROCESSING")
+        stop_url = f"/api/reports/rpt-stop3/component/requests/{pending_req['request_id']}/stop"
+        first = client.post(stop_url, params={"user": "tester"})
+        assert first.status_code == 200, first.text[:200]
+        assert first.json()["status"] == "PROCESSING", "受理时点返回原状态"
+        release.set()
+        worker.join(60)
+        assert not worker.is_alive()
+        assert outcome["result"]["status"] == "STOPPED", outcome["result"]
+        assert store.get_request(pending_req["request_id"])["status"] == "STOPPED"
+
+        # 重复停止：不重复提交、零新增请求/消息/版本、保持 STOPPED
+        requests_before = len(store.list_requests_for_report("rpt-stop3"))
+        messages_before = len(store.list_messages(record["session_id"])
+                              if (record := store.get_request(pending_req["request_id"])) else [])
+        second = client.post(stop_url, params={"user": "tester"})
+        assert second.status_code == 200, second.text[:200]
+        assert second.json()["status"] == "STOPPED", "已停止请求保持 STOPPED"
+        assert second.json()["stopRequested"] is True
+        assert store.get_request(pending_req["request_id"])["status"] == "STOPPED"
+        assert len(store.list_requests_for_report("rpt-stop3")) == requests_before, \
+            "重复停止不新增请求"
+        assert len(store.list_messages(record["session_id"])) == messages_before, \
+            "重复停止不新增消息"
+        assert int(store.get_report("rpt-stop3")["current_version"]) == 1, "重复停止零版本推进"
+        assert store.get_proposal(proposal["proposal_id"])["status"] == "WAITING_CONFIRMATION", \
+            "旧候选不被重复停止影响"
     finally:
         TEST_HOOKS["before_publish"] = None
         release.set()

@@ -1,0 +1,4218 @@
+{
+ "caps": 270,
+ "frozenAt": "regen",
+ "requirements": {
+  "CAP.W01": {
+   "group": "W",
+   "source": "app.js beginNew + backend test_report_import",
+   "branches": {
+    "create-meta": "tests/test_report_import.py::test_import_preserves_definition",
+    "idempotent": "tests/test_report_import.py::test_import_is_idempotent"
+   },
+   "requirements": {
+    "create-meta": "新建元信息/定义保留",
+    "idempotent": "幂等导入"
+   },
+   "layer2Only": {
+    "ui-refresh": "页面刷新不丢=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W02": {
+   "group": "W",
+   "source": "frontend app.js 表单编辑/编码重复校验",
+   "branches": {
+    "meta-edit": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W02/meta-edit",
+    "duplicate-required": "tests/test_report_architecture_closure.py::test_manual_workspace",
+    "access-isolation": "tests/test_latest_design_save.py::test_a1_identity_and_read_guards"
+   },
+   "requirements": {
+    "meta-edit": "改名只改预期字段（前端语义）",
+    "duplicate-required": "服务端保存冲突/必填保护",
+    "access-isolation": "不同用户访问同一报表核对权限：bob 读详情/会话/按消息查请求均 403，消息计数与版本不变"
+   },
+   "layer2Only": {
+    "ui-form-errors": "编码重复/必填的控件反馈=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W03": {
+   "group": "W",
+   "source": "app.js loadDemo/importReport",
+   "branches": {
+    "import-mapping": "tests/test_report_import.py::test_import_preserves_definition",
+    "identity-guards": "tests/test_latest_design_save.py::test_a1_identity_and_read_guards",
+    "legacy-migration": "tests/test_latest_design_save.py::test_migration_and_access_isolation"
+   },
+   "requirements": {
+    "import-mapping": "来源ID映射，不用POL-001当serverId",
+    "identity-guards": "报表使用真实 serverId：伪造 body.owner 不覆盖认证身份、空身份 401 ACTOR_REQUIRED、生产未配认证读写 501 fail-closed",
+    "legacy-migration": "旧库迁移幂等保留历史修订与会话归属（alice）；个人会话按 report+mode+user 隔离、GET 不创建会话"
+   },
+   "layer2Only": {
+    "ui-open": "列表/详情打开行为=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W04": {
+   "group": "W",
+   "source": "app.js navigate/loadDemo",
+   "branches": {
+    "ownership": "tests/test_component_design_acceptance.py::test_target_isolation",
+    "cross-report": "tests/test_report_architecture_closure.py::test_display_react_context"
+   },
+   "requirements": {
+    "ownership": "选择、保存事实与报表归属",
+    "cross-report": "跨报表回包归属"
+   },
+   "layer2Only": {
+    "ui-nav": "返回/再开的控件行为=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W05": {
+   "group": "W",
+   "source": "app.js 切换 + report-assistant 归属",
+   "branches": {
+    "isolation": "tests/test_component_design_acceptance.py::test_target_isolation",
+    "ctx": "tests/test_report_architecture_closure.py::test_display_react_context"
+   },
+   "requirements": {
+    "isolation": "请求目标固定、切目标隔离",
+    "ctx": "上下文归属"
+   },
+   "layer2Only": {
+    "ui-switch": "切换控件行为=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W06": {
+   "group": "W",
+   "source": "canvas-layout.js selectReportComponent",
+   "branches": {
+    "select-toggle": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W06/select-toggle"
+   },
+   "requirements": {
+    "select-toggle": "同名不同ID定位准确/aria同步"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.W07": {
+   "group": "W",
+   "source": "report-heading.js / canvas-layout REPORT_HEADING_ID + Schema 矩阵",
+   "branches": {
+    "heading-identity": "tests/test_report_architecture_closure.py::test_design_history",
+    "schema-18": "tests/test_latest_design_save.py::test_schema_and_heading_matrix",
+    "schema-reject": "tests/test_latest_design_save.py::test_schema_matrix_rejections",
+    "schema-ref": "tests/test_latest_design_save.py::test_schema_placeholder_and_final_references"
+   },
+   "requirements": {
+    "heading-identity": "标题固定身份（服务端保存/恢复）",
+    "schema-18": "18 类组件逐型保存往返：类型/关键配置逐项读回+标题身份（逐实例冻结核对）",
+    "schema-reject": "重复ID/越界/重叠/嵌套深度/字号300/javascript URL/内层越界/内层重叠/失效引用/未知预设 → 422 零写入",
+    "schema-ref": "合法空图片占位与 custom 网格往返；畸形 grid/残留展示引用/非法内层布局 422 带路径且零增版"
+   },
+   "layer2Only": {
+    "ui-heading-edit": "标题人工编辑控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W08": {
+   "group": "W",
+   "source": "canvas-layout.js createCellComponent",
+   "branches": {
+    "create-cell": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W08/create-cell",
+    "occupied-rejected": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W08/occupied-rejected",
+    "types-persist": "tests/test_trial_workspace.py::test_internal_content_and_nested_layout"
+   },
+   "requirements": {
+    "create-cell": "1x1落sections并持久化",
+    "occupied-rejected": "占位格拒绝",
+    "types-persist": "类型/默认配置持久化（试做入口）"
+   },
+   "layer2Only": {
+    "ui-dialog": "新增弹窗/18类型下拉=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W09": {
+   "group": "W",
+   "source": "app.js delete-component（commit sections filter）",
+   "branches": {
+    "delete-target": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W09/delete"
+   },
+   "requirements": {
+    "delete-target": "只删目标，其余保留"
+   },
+   "layer2Only": {
+    "ui-confirm": "确认弹窗/取消零变更=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W10": {
+   "group": "W",
+   "source": "canvas-layout.js reportGrid 预设",
+   "branches": {
+    "grid-presets": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W10-W11/grid"
+   },
+   "requirements": {
+    "grid-presets": "预设行列"
+   },
+   "layer2Only": {
+    "ui-fit": "原卡容纳/不可容纳的画布表现=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W11": {
+   "group": "W",
+   "source": "canvas-layout.js reportGrid custom 边界",
+   "branches": {
+    "custom-grid": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W10-W11/grid"
+   },
+   "requirements": {
+    "custom-grid": "自定义行列边界（24上限）"
+   },
+   "layer2Only": {
+    "ui-reject": "非法值控件拒绝=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W12": {
+   "group": "W",
+   "source": "canvas-drag.js orderedMoveLayout（拖动落位语义）",
+   "branches": {
+    "move-recompute": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W13/auto-reflow"
+   },
+   "requirements": {
+    "move-recompute": "拖到新位坐标重算"
+   },
+   "layer2Only": {
+    "ui-drag": "拖拽手势/刷新一致=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W13": {
+   "group": "W",
+   "source": "canvas-drag.js orderedMoveLayout 自动重排",
+   "branches": {
+    "auto-reflow": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W13/auto-reflow",
+    "no-fit-null": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W13/no-fit-null"
+   },
+   "requirements": {
+    "auto-reflow": "受影响卡确定结果，无丢失/重叠",
+    "no-fit-null": "放不下返回null不丢卡"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.W14": {
+   "group": "W",
+   "source": "canvas-layout.js boundedResize 八方向",
+   "branches": {
+    "resize-8dir": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W14/bounded-resize",
+    "min-size": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W14/min-size",
+    "collision": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W14/collision"
+   },
+   "requirements": {
+    "resize-8dir": "八方向几何正确",
+    "min-size": "最小尺寸/边界夹紧",
+    "collision": "重叠检测"
+   },
+   "layer2Only": {
+    "ui-handles": "拖拽手柄交互=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W15": {
+   "group": "W",
+   "source": "canvas-layout.js keydown 方向键（boundedResize ±1）",
+   "branches": {
+    "arrow-nudge": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W15/arrow-nudge",
+    "collision-nudge": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W14/collision"
+   },
+   "requirements": {
+    "arrow-nudge": "生产keydown处理器±1步进并commit",
+    "collision-nudge": "边界/重叠拒绝"
+   },
+   "layer2Only": {
+    "ui-focus": "焦点/组合键=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W16": {
+   "group": "W",
+   "source": "canvas-layout.js cancelComponentResize",
+   "branches": {
+    "cancel-restore": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W16/cancel-restore"
+   },
+   "requirements": {
+    "cancel-restore": "取消恢复起始几何且不落版本"
+   },
+   "layer2Only": {
+    "ui-esc-blur": "失焦触发路径=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W17": {
+   "group": "W",
+   "source": "app.js setCanvasFullscreen",
+   "branches": {
+    "fullscreen-toggle": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W17/fullscreen"
+   },
+   "requirements": {
+    "fullscreen-toggle": "进入/退出全屏且定义版本不变"
+   },
+   "layer2Only": {
+    "chart-resize": "图表resize后完整不遮挡=真实布局=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W18": {
+   "group": "W",
+   "source": "app.js enqueueReportSave 保存队列 + 旧兼容路由 definitions",
+   "branches": {
+    "save-persist": "tests/test_report_architecture_closure.py::test_manual_workspace",
+    "save-conflict": "tests/test_latest_design_save.py::test_save_idempotency_order",
+    "queue-serial": "frontend/验证/l1-design-save.test.cjs::CAP.W18/serial-server-version",
+    "queue-isolation": "frontend/验证/l1-design-save.test.cjs::CAP.W18/report-isolation",
+    "conflict-block": "frontend/验证/l1-design-save.test.cjs::CAP.W18/conflict-block-queue",
+    "receipt-recovery": "frontend/验证/l1-design-save.test.cjs::CAP.W18/receipt-recovery-5xx",
+    "receipt-source": "frontend/验证/l1-design-save.test.cjs::CAP.W18/receipt-source-restore",
+    "legacy-fingerprint": "tests/test_latest_design_save.py::test_a2_settings_chain_and_legacy_fingerprint",
+    "cas-rollback": "tests/test_latest_design_save.py::test_save_cas_and_rollback",
+    "rollback-nesting": "tests/test_latest_design_save.py::test_a2_rollback_only_nesting"
+   },
+   "requirements": {
+    "save-persist": "成功持久化",
+    "save-conflict": "真实保存 CAS：首次过期同内容 409 且无成功回执/同键异内容 409/已锁重放返回原回执（原导入冲突回归保留在 W01/K23）",
+    "queue-serial": "同报表串行第二次保存用队列观察到的服务端版本（断言 POST baseVersion=5 而非入参1/回包9）",
+    "queue-isolation": "不同报表保存队列相互隔离（A 挂起时 B 独立完成）",
+    "conflict-block": "冲突后同报表队列阻断（SAVE_BLOCKED）且零额外写请求",
+    "receipt-recovery": "提交后丢响应（5xx）按原 requestId 查回执且只写一次（断言 GET by-request URL 与 POST 计数）",
+    "receipt-source": "恢复丢响应回执查询携带正确来源（断言 restore_of_version=3）且本地应用服务端模板",
+    "legacy-fingerprint": "旧协议保存缺省继承设置、原指纹重放返回原回执（含模板同修订）、双键/异令牌/异设置 409、noop 并发恰一条回执",
+    "cas-rollback": "双连接竞争恰一成功；同键并发冲突前核对返回原回执；依赖/回执/commit 失败整笔回滚且连接可复用",
+    "rollback-nesting": "嵌套事务 rollback-only：内层失败被外层捕获后失败部分与后续写均不提交，连接可再次写"
+   },
+   "layer2Only": {
+    "ui-cancel": "取消按钮=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W19": {
+   "group": "W",
+   "source": "app.js download/export",
+   "branches": {
+    "export-roundtrip": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W19/export-roundtrip"
+   },
+   "requirements": {
+    "export-roundtrip": "生产download载荷=设计内容、无凭据、可再导入"
+   },
+   "layer2Only": {
+    "ui-download": "下载文件行为=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W20": {
+   "group": "W",
+   "source": "app.js 捕获阶段 lock/reopen + POST /smartReport/design/confirm,reopen",
+   "branches": {
+    "page-lock": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/local-report-no-network",
+    "server-confirm": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/server-confirm-post",
+    "server-reopen": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/server-reopen-post",
+    "confirmed-persist": "tests/test_latest_design_save.py::test_confirm_reopen_row_version_only",
+    "server-authoritative": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/server-authoritative",
+    "queue-serial": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/queue-settle-then-lock",
+    "save-conflict-stop": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/save-fail-stops-lock",
+    "stale-token": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/stale-token-409",
+    "uncertain-readback": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncertain-network-readback",
+    "uncertain-retry": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncertain-retry-same-id",
+    "state-fail-guards": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/business-fail-no-fake-success",
+    "wrong-response": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/wrong-report-response",
+    "late-guard": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/late-response-guard",
+    "double-click": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/double-click-once",
+    "dialog-content-advanced": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-v2-external-v3",
+    "dialog-background-advanced": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-drift-background",
+    "dialog-heading-advanced": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-drift-heading",
+    "dialog-accent-advanced": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-drift-accent",
+    "dialog-equivalent-content": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-same-content",
+    "external-locked": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/external-locked-sync",
+    "uncertain-disconnect": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncertain-disconnect",
+    "uncertain-timeout": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncertain-timeout",
+    "uncertain-parse": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncertain-parse",
+    "same-baseline-retry": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/uncommitted-retry-once",
+    "retry-uncertain-stop": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/second-uncertain-verify-only",
+    "readback-unavailable": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/readback-fail-verify-pending",
+    "dialog-cancel": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/dialog-cancel-zero",
+    "invalid-receipt-token": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W20/null-rowversion-response",
+    "browser-e2e": "tests/test_l1_w20_browser.py::test_server_lock_reopen_persists"
+   },
+   "requirements": {
+    "page-lock": "纯本地报表保留原 lock/reopen 语义且零网络请求",
+    "server-confirm": "服务端报表确认锁定走真实 POST confirm（旧页面不发请求=红例已证）；令牌=权威 rowVersion、user 查询参数、唯一 requestId；已锁态重复确认零 POST",
+    "server-reopen": "另开草稿走真实 POST reopen 并恢复编辑（createCellComponent 真实可用）",
+    "confirmed-persist": "服务端 confirm/reopen 只推行版本不增修订（断言 list_versions 不变），CONFIRMED 下首次保存 409 REPORT_STATE_CONFLICT；同请求重放 replayed=true 不重复增行版本",
+    "server-authoritative": "服务端确认态权威读回：实际消费 fetched（rowVersion/身份断言）+applyServerReportState 映射本地锁态并关闭编辑入口",
+    "queue-serial": "与保存队列串行：保存未完成时零提前确认请求；完成后令牌=保存后权威行版本",
+    "save-conflict-stop": "保存失败/冲突时确认锁定停止且零确认请求",
+    "stale-token": "409 REPORT_STATE_CONFLICT 不假成功不盲重发",
+    "uncertain-readback": "提交后网络异常→权威读回核对按真实状态收尾，只发一次 POST",
+    "uncertain-retry": "读回未提交后恰一次自动重试且复用原 requestId 与载荷",
+    "state-fail-guards": "HTTP 200 业务失败不假成功不重发；失败保留编辑现场",
+    "wrong-response": "错报表回包拒绝且现场保留",
+    "late-guard": "等待确认期间切换现场：迟到成功不覆盖新现场（服务端读回为准）",
+    "double-click": "在途双击只发一次（在途守卫+按钮禁用）",
+    "dialog-content-advanced": "弹窗已看 v2，外端提交改变组件的 v3，零确认 POST、保留现场",
+    "dialog-background-advanced": "仅报表背景变化也拒绝确认，零 POST",
+    "dialog-heading-advanced": "仅报表标题配置变化也拒绝确认，零 POST",
+    "dialog-accent-advanced": "仅报表主题色变化也拒绝确认，零 POST",
+    "dialog-equivalent-content": "默认值和对象键顺序差异归一化后仍可锁定，并使用权威行版本",
+    "external-locked": "外端已锁定时权威读回并同步，零确认 POST",
+    "uncertain-disconnect": "断网但后台已经提交时，读回同步且只发一次 POST",
+    "uncertain-timeout": "超时但后台已经提交时，读回同步且只发一次 POST",
+    "uncertain-parse": "回包解析失败但后台已经提交时，读回同步且只发一次 POST",
+    "same-baseline-retry": "读回证明未提交且基线相同才复用请求 ID 重试一次",
+    "retry-uncertain-stop": "重试结果仍不确定时提示待核对，零第三次提交",
+    "readback-unavailable": "无法读回时不盲目重发，提示待核对",
+    "dialog-cancel": "取消确认弹窗后无状态修改请求",
+    "invalid-receipt-token": "回执行版本 null 不作为成功",
+    "browser-e2e": "真实浏览器：可见按钮 confirm/reopen；两次重开状态来自后台；POST 恰各一次；截图与 Store 持久核验"
+   },
+   "layer2Only": {
+    "ui-lock": "确认弹窗控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.W21": {
+   "group": "W",
+   "source": "app.js undo/restore 捕获阶段处理器 + backend restore",
+   "branches": {
+    "local-undo": "frontend/验证/l1-workspace-operations.test.cjs::CAP.W21/undo-restore",
+    "undo-handler": "frontend/验证/l1-design-save.test.cjs::CAP.W21/undo-handler-server",
+    "undo-fixed-baseline": "frontend/验证/l1-design-save.test.cjs::CAP.W21/undo-fixed-baseline",
+    "ownership-guard": "frontend/验证/l1-design-save.test.cjs::CAP.W21/undo-ownership-guard",
+    "undo-queue-race": "frontend/验证/l1-design-save.test.cjs::CAP.W21/undo-queue-race",
+    "server-restore": "tests/test_report_architecture_closure.py::test_bound_render_parity_restore_source_supply"
+   },
+   "requirements": {
+    "local-undo": "本地撤销取倒数第二版本语义",
+    "undo-handler": "生产undo处理器实跑：历史 GET /versions/1 + 恢复保存载荷（baseVersion=动作基线2、restoreOfVersion=1）+ afterSuccess 生效",
+    "undo-fixed-baseline": "等待历史 GET 期间版本推进到 9，保存载荷仍用动作基线 2（恢复及清理重提保留真实动作基线）",
+    "ownership-guard": "等待历史 GET 期间切换代次：失效保护零保存（断言零 POST、现场不变）",
+    "undo-queue-race": "持有历史 GET 期间普通保存推进队列版本到 3（释放顺序可证）；恢复 POST 用动作基线 2+restoreOfVersion 1；服务端按 v3 拒绝后恰一次请求、现场未被覆盖、无隐式重试",
+    "server-restore": "服务端恢复继承供数"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.G01": {
+   "group": "G",
+   "source": "report-components.js / component_contract / backend content ops title",
+   "branches": {
+    "rename-title": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "rename-title": "标题改目标title"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.G02": {
+   "group": "G",
+   "source": "report-components.js / component_contract / backend content ops showTitle",
+   "branches": {
+    "hide-title": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "hide-title": "showTitle=False 契约+渲染"
+   },
+   "layer2Only": {
+    "ui-visible": "实际标题可见性=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.G03": {
+   "group": "G",
+   "source": "report-components.js / component_contract / backend content ops showFrame",
+   "branches": {
+    "hide-frame": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "hide-frame": "showFrame=False"
+   },
+   "layer2Only": {
+    "ui-frame": "底框可见性=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.G04": {
+   "group": "G",
+   "source": "component_contract SUPPORTED_COMPONENT_TYPES",
+   "branches": {
+    "directed-306": "tests/test_eval_contract_matrix.py::test_type_transition_directed",
+    "same-18": "tests/test_eval_contract_matrix.py::test_type_transition_same_no_change",
+    "incompat-slot": "tests/test_eval_contract_matrix.py::test_transition_rejects_incompatible_slot_shape",
+    "layout-guard": "tests/test_eval_contract_matrix.py::test_transition_rejects_layout_change"
+   },
+   "requirements": {
+    "directed-306": "306有向转换",
+    "same-18": "18同型无变化",
+    "incompat-slot": "不兼容槽位拒绝",
+    "layout-guard": "layout保护"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.G05": {
+   "group": "G",
+   "source": "component-background.js / image-components",
+   "branches": {
+    "bg-reject": "tests/test_eval_review_regressions.py::test_actual_renderer_rejects_non_chart_errors"
+   },
+   "requirements": {
+    "bg-reject": "背景资源错误真实渲染拒绝"
+   },
+   "layer2Only": {
+    "bg-positive": "合法背景图后台渲染正例=PRODUCT_GAP（同源页面正例已由I01真实Chrome覆盖；worker新context不可读IndexedDB=既有缺口）"
+   },
+   "blocker": "后台渲染 worker 新 context 不可读 IndexedDB 图片资源（既有登记缺口）"
+  },
+  "CAP.G06": {
+   "group": "G",
+   "source": "report-agent 只读答复",
+   "branches": {
+    "readonly-reply": "tests/test_react_workflow.py::test_direct_reply_preserves_business_state"
+   },
+   "requirements": {
+    "readonly-reply": "零草案/零版本"
+   },
+   "layer2Only": {
+    "fact-accuracy": "咨询事实正确性=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.G07": {
+   "group": "G",
+   "source": "report-agent 只读答复",
+   "branches": {
+    "explain-reply": "tests/test_react_workflow.py::test_direct_reply_preserves_business_state"
+   },
+   "requirements": {
+    "explain-reply": "不暗改图型"
+   },
+   "layer2Only": {
+    "fact-accuracy": "解释事实正确性=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.G08": {
+   "group": "G",
+   "source": "report-agent 问候分支",
+   "branches": {
+    "greeting-reply": "tests/test_react_workflow.py::test_direct_reply_preserves_business_state",
+    "no-target": "tests/test_component_design_acceptance.py::test_missing_target_rejected"
+   },
+   "requirements": {
+    "greeting-reply": "不凭问候生成候选",
+    "no-target": "未选目标拒绝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C01": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "gauge-range": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C39/gauge-range]",
+    "pointer": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C40/gauge-pointer]",
+    "progress": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C41/gauge-progress]",
+    "axis-label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C42/gauge-axis-label]",
+    "render": "tests/test_l1_real_render_operations.py::test_render_c01_gauge"
+   },
+   "requirements": {
+    "gauge-range": "CAP.C01 图型特有分支",
+    "pointer": "CAP.C01 图型特有分支",
+    "progress": "CAP.C01 图型特有分支",
+    "axis-label": "CAP.C01 图型特有分支",
+    "render": "CAP.C01 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C02": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "area-toggle": "tests/test_l1_chart_operations.py::test_chart_c02_area_toggle",
+    "render-128": "tests/test_l1_real_render_operations.py::test_render_tail128_full_data"
+   },
+   "requirements": {
+    "area-toggle": "CAP.C02 图型特有分支",
+    "render-128": "CAP.C02 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C03": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "bar-basics": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C28/bar-width]",
+    "stack": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C30/stack]",
+    "render-stack": "tests/test_l1_real_render_operations.py::test_render_c30_stack_and_multi_series"
+   },
+   "requirements": {
+    "bar-basics": "CAP.C03 图型特有分支",
+    "stack": "CAP.C03 图型特有分支",
+    "render-stack": "CAP.C03 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C04": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "bar-h": "tests/test_l1_chart_operations.py::test_chart_c04_horizontal_bar_axis_pairing",
+    "render": "tests/test_l1_real_render_operations.py::test_render_c04_horizontal_bar"
+   },
+   "requirements": {
+    "bar-h": "CAP.C04 图型特有分支",
+    "render": "CAP.C04 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C05": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "pie-zero": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C35/pie-center]",
+    "label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C36/pie-label]"
+   },
+   "requirements": {
+    "pie-zero": "CAP.C05 图型特有分支",
+    "label": "CAP.C05 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C06": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "radius": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C34/donut-radius]"
+   },
+   "requirements": {
+    "radius": "CAP.C06 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C07": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "symbol-size": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C38/scatter-symbol-size]",
+    "supply": "tests/test_component_capability_gaps.py::test_supply_scatter_role_xy",
+    "materialize": "tests/test_component_capability_gaps.py::test_materialization_scatter_real_config"
+   },
+   "requirements": {
+    "symbol-size": "CAP.C07 图型特有分支",
+    "supply": "CAP.C07 图型特有分支",
+    "materialize": "CAP.C07 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C08": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "stack": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C30/stack]"
+   },
+   "requirements": {
+    "stack": "CAP.C08 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C09": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "visual-map": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C44/visual-map-colors]",
+    "supply": "tests/test_component_capability_gaps.py::test_supply_heatmap_role"
+   },
+   "requirements": {
+    "visual-map": "CAP.C09 图型特有分支",
+    "supply": "CAP.C09 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C10": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "add-link": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C45/sankey-add-link]",
+    "node-gap": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C46/sankey-node-gap]",
+    "label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C47/sankey-label]",
+    "supply": "tests/test_component_capability_gaps.py::test_supply_sankey_role"
+   },
+   "requirements": {
+    "add-link": "CAP.C10 图型特有分支",
+    "node-gap": "CAP.C10 图型特有分支",
+    "label": "CAP.C10 图型特有分支",
+    "supply": "CAP.C10 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C11": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "rose-type": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C37/rose-type]"
+   },
+   "requirements": {
+    "rose-type": "CAP.C11 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C12": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "indicator-max": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C43/radar-indicator-max]",
+    "supply": "tests/test_component_capability_gaps.py::test_supply_radar_role"
+   },
+   "requirements": {
+    "indicator-max": "CAP.C12 图型特有分支",
+    "supply": "CAP.C12 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C13": {
+   "group": "C",
+   "source": "frontend report-components.js + simulated_data._chart_options_for",
+   "branches": {
+    "sort": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C48/funnel-sort]",
+    "orient": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C49/funnel-orient]",
+    "gap": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C50/funnel-gap]"
+   },
+   "requirements": {
+    "sort": "CAP.C13 图型特有分支",
+    "orient": "CAP.C13 图型特有分支",
+    "gap": "CAP.C13 图型特有分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C14": {
+   "group": "C",
+   "source": "options.series[*].lineStyle/itemStyle color",
+   "branches": {
+    "series-color": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C14/series-color]",
+    "second-unchanged": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C14/series-color-second-unchanged]",
+    "render-color": "tests/test_l1_real_render_operations.py::test_render_c14_color_and_second_series",
+    "binding-keep": "tests/test_report_architecture_closure.py::test_bound_render_parity"
+   },
+   "requirements": {
+    "series-color": "第一条红",
+    "second-unchanged": "第二条别动",
+    "render-color": "真实渲染两系列",
+    "binding-keep": "带绑定改色保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C15": {
+   "group": "C",
+   "source": "options.legend.show",
+   "branches": {
+    "legend-show": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C15/legend-show]",
+    "keep": "tests/test_component_capability_gaps.py::test_materialization_keeps_axis_titles_legend_multicolor"
+   },
+   "requirements": {
+    "legend-show": "显示/隐藏",
+    "keep": "供数物化保留图例"
+   },
+   "layer2Only": {
+    "ui-visible": "实际可见/hover=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.C16": {
+   "group": "C",
+   "source": "options.tooltip",
+   "branches": {
+    "tooltip": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C16/tooltip]",
+    "keep": "tests/test_component_capability_gaps.py::test_materialization_keeps_axis_titles_legend_multicolor"
+   },
+   "requirements": {
+    "tooltip": "tooltip配置",
+    "keep": "物化保留"
+   },
+   "layer2Only": {
+    "hover-hit": "真实hover命中=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.C17": {
+   "group": "C",
+   "source": "options.title",
+   "branches": {
+    "inner-title": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C17/inner-title]"
+   },
+   "requirements": {
+    "inner-title": "图内标题≠卡片标题"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C18": {
+   "group": "C",
+   "source": "options.xAxis/yAxis.name",
+   "branches": {
+    "axis-names": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C18/axis-names]",
+    "keep": "tests/test_component_capability_gaps.py::test_materialization_keeps_axis_titles_legend_multicolor"
+   },
+   "requirements": {
+    "axis-names": "轴标题",
+    "keep": "物化保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C19": {
+   "group": "C",
+   "source": "options.xAxis.axisLabel.fontSize",
+   "branches": {
+    "label-size": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C19/axis-label-size]"
+   },
+   "requirements": {
+    "label-size": "只改预期轴标签"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C20": {
+   "group": "C",
+   "source": "options.xAxis.axisLine",
+   "branches": {
+    "axis-line": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C20/axis-line-hide]"
+   },
+   "requirements": {
+    "axis-line": "轴线隐藏，标签保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C21": {
+   "group": "C",
+   "source": "options.xAxis.axisTick",
+   "branches": {
+    "axis-tick": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C21/axis-tick]"
+   },
+   "requirements": {
+    "axis-tick": "刻度显示"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C22": {
+   "group": "C",
+   "source": "options.yAxis.splitLine",
+   "branches": {
+    "split-line": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C22/split-line-color]"
+   },
+   "requirements": {
+    "split-line": "网格线颜色"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C23": {
+   "group": "C",
+   "source": "options.xAxis.axisLabel.rotate",
+   "branches": {
+    "rotate": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C23/axis-rotate]"
+   },
+   "requirements": {
+    "rotate": "45度倾斜"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C24": {
+   "group": "C",
+   "source": "options.series[*].smooth",
+   "branches": {
+    "smooth": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C24/smooth]"
+   },
+   "requirements": {
+    "smooth": "平滑生效，数据保持"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C25": {
+   "group": "C",
+   "source": "options.series[*].lineStyle.width",
+   "branches": {
+    "set-width": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C25/line-width-2to3]",
+    "render-width": "tests/test_l1_real_render_operations.py::test_render_c25_line_width",
+    "keep-on-supply": "tests/test_component_capability_gaps.py::test_materialization_keeps_axis_titles_legend_multicolor"
+   },
+   "requirements": {
+    "set-width": "线宽2→3",
+    "render-width": "真实实例线宽3",
+    "keep-on-supply": "填数后原线宽保持"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C26": {
+   "group": "C",
+   "source": "options.series[*].symbol/symbolSize",
+   "branches": {
+    "symbol-size": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C26/symbol-size]"
+   },
+   "requirements": {
+    "symbol-size": "圆点+大小"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C27": {
+   "group": "C",
+   "source": "options.series[*].areaStyle",
+   "branches": {
+    "area": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C27/area-style]"
+   },
+   "requirements": {
+    "area": "半透明面积"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C28": {
+   "group": "C",
+   "source": "options.series[*].barWidth",
+   "branches": {
+    "bar-width": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C28/bar-width]"
+   },
+   "requirements": {
+    "bar-width": "柱宽20"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C29": {
+   "group": "C",
+   "source": "options.series[*].itemStyle.borderRadius",
+   "branches": {
+    "bar-radius": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C29/bar-radius]"
+   },
+   "requirements": {
+    "bar-radius": "顶部圆角6"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C30": {
+   "group": "C",
+   "source": "options.series[*].stack",
+   "branches": {
+    "stack": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C30/stack]",
+    "render-stack": "tests/test_l1_real_render_operations.py::test_render_c30_stack_and_multi_series"
+   },
+   "requirements": {
+    "stack": "堆叠分组",
+    "render-stack": "真实渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C31": {
+   "group": "C",
+   "source": "options.series 增系列",
+   "branches": {
+    "add-series": "tests/test_l1_chart_operations.py::test_chart_c31_add_series_with_data"
+   },
+   "requirements": {
+    "add-series": "新系列+原温度不变"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C32": {
+   "group": "C",
+   "source": "options.series 删展示系列",
+   "branches": {
+    "remove-series": "tests/test_l1_chart_operations.py::test_chart_c32_remove_series_keeps_slot"
+   },
+   "requirements": {
+    "remove-series": "槽/绑定不丢"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C33": {
+   "group": "C",
+   "source": "options.series 排序",
+   "branches": {
+    "reorder": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C33/series-order]"
+   },
+   "requirements": {
+    "reorder": "颜色/名称/数据对应"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C34": {
+   "group": "C",
+   "source": "options.series[*].radius",
+   "branches": {
+    "radius": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C34/donut-radius]"
+   },
+   "requirements": {
+    "radius": "环半径"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C35": {
+   "group": "C",
+   "source": "options.series[*].center",
+   "branches": {
+    "center": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C35/pie-center]"
+   },
+   "requirements": {
+    "center": "中心位移"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C36": {
+   "group": "C",
+   "source": "options.series[*].label",
+   "branches": {
+    "label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C36/pie-label]"
+   },
+   "requirements": {
+    "label": "名称+百分比标签"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C37": {
+   "group": "C",
+   "source": "options.series[*].roseType",
+   "branches": {
+    "rose": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C37/rose-type]"
+   },
+   "requirements": {
+    "rose": "玫瑰面积模式"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C38": {
+   "group": "C",
+   "source": "options.series[*].symbolSize 第三维",
+   "branches": {
+    "bubble-size": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C38/scatter-symbol-size]"
+   },
+   "requirements": {
+    "bubble-size": "气泡大小"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C39": {
+   "group": "C",
+   "source": "options.series[*].min/max",
+   "branches": {
+    "gauge-range": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C39/gauge-range]"
+   },
+   "requirements": {
+    "gauge-range": "范围0-150"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C40": {
+   "group": "C",
+   "source": "options.series[*].pointer",
+   "branches": {
+    "pointer": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C40/gauge-pointer]"
+   },
+   "requirements": {
+    "pointer": "指针隐藏"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C41": {
+   "group": "C",
+   "source": "options.series[*].progress",
+   "branches": {
+    "progress": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C41/gauge-progress]"
+   },
+   "requirements": {
+    "progress": "进度环加粗"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C42": {
+   "group": "C",
+   "source": "options.series[*].axisLabel",
+   "branches": {
+    "axis-label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C42/gauge-axis-label]"
+   },
+   "requirements": {
+    "axis-label": "刻度文字"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C43": {
+   "group": "C",
+   "source": "options.radar.indicator",
+   "branches": {
+    "indicator": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C43/radar-indicator-max]"
+   },
+   "requirements": {
+    "indicator": "能效上限120"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C44": {
+   "group": "C",
+   "source": "options.visualMap",
+   "branches": {
+    "visual-map": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C44/visual-map-colors]"
+   },
+   "requirements": {
+    "visual-map": "低蓝高红"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C45": {
+   "group": "C",
+   "source": "options.series[*].links/data",
+   "branches": {
+    "add-link": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C45/sankey-add-link]"
+   },
+   "requirements": {
+    "add-link": "新增流+旧流完整"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C46": {
+   "group": "C",
+   "source": "options.series[*].nodeGap",
+   "branches": {
+    "node-gap": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C46/sankey-node-gap]"
+   },
+   "requirements": {
+    "node-gap": "间距4"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C47": {
+   "group": "C",
+   "source": "options.series[*].label.position",
+   "branches": {
+    "label": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C47/sankey-label]"
+   },
+   "requirements": {
+    "label": "节点内标签"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C48": {
+   "group": "C",
+   "source": "options.series[*].sort",
+   "branches": {
+    "sort": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C48/funnel-sort]"
+   },
+   "requirements": {
+    "sort": "升序"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C49": {
+   "group": "C",
+   "source": "options.series[*].orient",
+   "branches": {
+    "orient": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C49/funnel-orient]"
+   },
+   "requirements": {
+    "orient": "横向"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C50": {
+   "group": "C",
+   "source": "options.series[*].gap",
+   "branches": {
+    "gap": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C50/funnel-gap]"
+   },
+   "requirements": {
+    "gap": "层间距5"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.C51": {
+   "group": "C",
+   "source": "options.grid.left",
+   "branches": {
+    "grid-left": "tests/test_l1_chart_operations.py::test_chart_atomic[CAP.C51/grid-left]"
+   },
+   "requirements": {
+    "grid-left": "左留白增10"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M01": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "add-item": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "add-item": "新增指标+原项保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M02": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "delete-item": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "delete-item": "只删指定项"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M03": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "reorder": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "reorder": "移序随项"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M04": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "rename": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "rename": "改名值单位不动"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M05": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "static-12.5": "tests/test_l1_content_operations.py::test_metric_operations_matrix",
+    "dynamic-guard": "tests/test_l1_content_operations.py::test_metric_zero_null_and_dynamic_protection"
+   },
+   "requirements": {
+    "static-12.5": "静态值12.5",
+    "dynamic-guard": "动态值保护（绑定拒改）"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M06": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "unit": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "unit": "单位改kWh"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M07": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "format-enum": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M07/format-enum"
+   },
+   "requirements": {
+    "format-enum": "数字/文本/百分比"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M08": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "precision-2": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M08/precision-2",
+    "precision-contract": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "precision-2": "0/负/舍入",
+    "precision-contract": "契约精度2"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M09": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "grouping": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M09/grouping"
+   },
+   "requirements": {
+    "grouping": "千分位"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M10": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "description": "tests/test_l1_content_operations.py::test_metric_operations_matrix"
+   },
+   "requirements": {
+    "description": "说明离线样例"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M11": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "value-style": "tests/test_l1_content_operations.py::test_metric_styles_and_scopes"
+   },
+   "requirements": {
+    "value-style": "value字号"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M12": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "value-color": "tests/test_l1_content_operations.py::test_metric_styles_and_scopes"
+   },
+   "requirements": {
+    "value-color": "数值蓝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M13": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "columns-3": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M13-M14/columns-gap"
+   },
+   "requirements": {
+    "columns-3": "3列渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M14": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "gap": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M13-M14/columns-gap"
+   },
+   "requirements": {
+    "gap": "间距8"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M15": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "card-scope": "tests/test_l1_content_operations.py::test_metric_styles_and_scopes"
+   },
+   "requirements": {
+    "card-scope": "card背景"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M16": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "label-scope": "tests/test_l1_content_operations.py::test_metric_styles_and_scopes"
+   },
+   "requirements": {
+    "label-scope": "label样式"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M17": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "unit-scope": "tests/test_l1_content_operations.py::test_metric_styles_and_scopes"
+   },
+   "requirements": {
+    "unit-scope": "unit样式"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M18": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "item-override": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M18/item-override"
+   },
+   "requirements": {
+    "item-override": "单项覆盖全局继承"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M19": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "prefix": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M19-M20/prefix-suffix"
+   },
+   "requirements": {
+    "prefix": "前缀约"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M20": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "suffix": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M19-M20/prefix-suffix"
+   },
+   "requirements": {
+    "suffix": "后缀样例"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.M21": {
+   "group": "M",
+   "source": "frontend data-components.js + backend content ops",
+   "branches": {
+    "empty-vs-zero": "frontend/验证/l1-rendering-operations.test.cjs::CAP.M21/T25/empty-text",
+    "materialize-zero": "tests/test_component_capability_gaps.py::test_materialization_zero_vs_missing",
+    "render-parity": "tests/test_trial_renderer.py::test_real_renderer_materialization_parity"
+   },
+   "requirements": {
+    "empty-vs-zero": "暂无/0区分",
+    "materialize-zero": "物化0/缺值",
+    "render-parity": "真实渲染一致性"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T01": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "add-column": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "add-column-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T01/add-column"
+   },
+   "requirements": {
+    "add-column": "加湿度列",
+    "add-column-fn": "前端校验+key唯一"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T02": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "delete-column": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "delete-column": "删说明列"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T03": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "move-column": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "keep": "tests/test_component_capability_gaps.py::test_materialization_table_columns_and_format"
+   },
+   "requirements": {
+    "move-column": "移第一列",
+    "keep": "物化保留列身份"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T04": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "header-title": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "keep": "tests/test_component_capability_gaps.py::test_materialization_table_columns_and_format"
+   },
+   "requirements": {
+    "header-title": "表头改名",
+    "keep": "物化保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T05": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "key-map": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T05/column-key-map"
+   },
+   "requirements": {
+    "key-map": "key唯一/重复拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T06": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "column-width": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "colgroup": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T06/column-width"
+   },
+   "requirements": {
+    "column-width": "列宽120",
+    "colgroup": "colgroup渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T07": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "format-contract": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "format-render": "tests/test_l1_real_render_operations.py::test_render_table_format"
+   },
+   "requirements": {
+    "format-contract": "枚举契约",
+    "format-render": "真实显示"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T08": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "precision-1": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T08/table-precision-1",
+    "precision-render": "tests/test_l1_real_render_operations.py::test_render_table_format"
+   },
+   "requirements": {
+    "precision-1": "0/负/null",
+    "precision-render": "真实显示"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T09": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "align": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "align-render": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T09/align"
+   },
+   "requirements": {
+    "align": "对齐枚举",
+    "align-render": "th/td渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T10": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "hide-column": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "hide-render": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T10/hide-column"
+   },
+   "requirements": {
+    "hide-column": "隐藏列",
+    "hide-render": "隐藏/恢复渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T11": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "grouping": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T11/table-grouping"
+   },
+   "requirements": {
+    "grouping": "千分位"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T12": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "add-row": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "add-row": "增行全列映射"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T13": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "delete-row": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "delete-row": "删可辨行"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T14": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "cell-zero": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "cell-zero": "单元格改0"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T15": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "pagination-draft": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "pagination-draft": "分页删行语义（行对象操作）"
+   },
+   "layer2Only": {
+    "ui-pagination": "分页控件/跨页返回=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.T16": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "density": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "density": "紧凑密度"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T17": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "hide-header": "tests/test_l1_content_operations.py::test_table_operations_matrix",
+    "hide-header-render": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T17/hide-header"
+   },
+   "requirements": {
+    "hide-header": "隐藏表头",
+    "hide-header-render": "无thead有tbody"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T18": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "row-number": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "row-number": "行号开关"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T19": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "striped": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "striped": "斑马纹"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T20": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "bordered": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "bordered": "边框"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T21": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "header-style": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "header-style": "表头加粗"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T22": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "cell-style": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "cell-style": "内容字号14"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T23": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "column-override": "tests/test_l1_content_operations.py::test_table_operations_matrix"
+   },
+   "requirements": {
+    "column-override": "列覆盖继承"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T24": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "prefix-suffix": "frontend/验证/l1-rendering-operations.test.cjs::CAP.T24/column-prefix-suffix"
+   },
+   "requirements": {
+    "prefix-suffix": "前/后缀"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.T25": {
+   "group": "T",
+   "source": "frontend data-components.js renderTableComponent + backend content ops",
+   "branches": {
+    "empty-text": "tests/test_l1_content_operations.py::test_table_t25_empty_and_zero",
+    "zero-not-missing": "tests/test_component_capability_gaps.py::test_materialization_zero_vs_missing"
+   },
+   "requirements": {
+    "empty-text": "空表提示",
+    "zero-not-missing": "0≠缺值"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X01": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "add-block": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "add-block": "加块旧段不动"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X02": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "delete-block": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "delete-block": "删指定块"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X03": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "move-block": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "move-block": "移块随样式"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X04": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "edit-content": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "edit-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.X04/edit-block-content"
+   },
+   "requirements": {
+    "edit-content": "改第一段",
+    "edit-fn": "前端语义+第二段不动"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X05": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "markdown": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "markdown-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.X05/markdown"
+   },
+   "requirements": {
+    "markdown": "markdown契约",
+    "markdown-fn": "枚举合法/非法"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X06": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "font-16to18": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "font-render": "tests/test_l1_real_render_operations.py::test_render_x06_font_size"
+   },
+   "requirements": {
+    "font-16to18": "16→18",
+    "font-render": "computed 18px"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X07": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "color": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "data-preserve": "tests/test_component_design_acceptance.py::test_preview_and_style_change_preserve_data"
+   },
+   "requirements": {
+    "color": "第一段蓝",
+    "data-preserve": "改色供数保持"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X08": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "align-enum": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "align-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.X08/text-align"
+   },
+   "requirements": {
+    "align-enum": "四枚举",
+    "align-fn": "合法/非法"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X09": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "bold-normal": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "bold-normal": "加粗/恢复"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X10": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "gap": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "gap-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.X10-X14"
+   },
+   "requirements": {
+    "gap": "间距",
+    "gap-fn": "边界"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X11": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "overflow": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "overflow": "滚动/裁剪枚举"
+   },
+   "layer2Only": {
+    "visual-overflow": "真实长文可观察=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.X12": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "line-height": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "line-height": "行高"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X13": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "padding": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "padding": "内边距"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X14": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "font-style": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "font-style": "斜体"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X15": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "block-bg": "tests/test_l1_content_operations.py::test_text_operations_matrix",
+    "bg-render": "tests/test_l1_real_render_operations.py::test_render_x15_note_background",
+    "illegal-key": "tests/test_eval_review_regressions.py::test_nested_text_background_contract"
+   },
+   "requirements": {
+    "block-bg": "整体背景合法键",
+    "bg-render": "computed背景",
+    "illegal-key": "background键拒绝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X16": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "inherit-override": "tests/test_l1_content_operations.py::test_text_operations_matrix"
+   },
+   "requirements": {
+    "inherit-override": "继承与覆盖"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X17": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "two-slots": "tests/test_component_capability_gaps.py::test_materialization_two_slots_in_one_block",
+    "repeat-static": "tests/test_component_capability_gaps.py::test_slot_tokens_repeat_and_static"
+   },
+   "requirements": {
+    "two-slots": "两槽插值",
+    "repeat-static": "重复token"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X18": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "repeat": "tests/test_component_capability_gaps.py::test_slot_tokens_repeat_and_static"
+   },
+   "requirements": {
+    "repeat": "同块重复"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.X19": {
+   "group": "X",
+   "source": "frontend text-components.js + backend content ops",
+   "branches": {
+    "summary": "tests/test_component_capability_gaps.py::test_supply_summary_traceable_to_same_data"
+   },
+   "requirements": {
+    "summary": "总结可追溯"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I01": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "upload-positive": "tests/test_l1_real_render_operations.py::test_render_i01_i02_image_resources"
+   },
+   "requirements": {
+    "upload-positive": "生产资源入口上传/解码/刷新读取正例"
+   },
+   "layer2Only": {
+    "ui-select": "资源选择控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I02": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js upload 校验",
+   "branches": {
+    "upload-positive": "tests/test_l1_real_render_operations.py::test_render_i01_i02_image_resources",
+    "upload-validate": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I02/upload-validate"
+   },
+   "requirements": {
+    "upload-positive": "PNG/JPEG/WebP/GIF合法上传与真实解码",
+    "upload-validate": "类型/大小/损坏拒绝"
+   },
+   "layer2Only": {
+    "ui-upload": "上传控件/进度=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I03": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js image-components validate",
+   "branches": {
+    "resource-contract": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "resource-contract": "resourceId契约（URL/token拒绝）"
+   },
+   "layer2Only": {
+    "ui-swap": "编辑器换图控件=第二层（同源上传正例已由I01真实Chrome覆盖）"
+   },
+   "blocker": ""
+  },
+  "CAP.I04": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "alt": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "alt": "alt合法"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I05": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "fit": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "fit": "contain/cover/fill枚举"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I06": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "position-x": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "position-x": "x 0-100边界"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I07": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "position-y": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "position-y": "y 0-100边界"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I08": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "opacity": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "opacity": "0-1边界"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I09": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "radius": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I03-I09/image-config"
+   },
+   "requirements": {
+    "radius": "0-96边界"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.I10": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "image-targets": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I10/image-targets"
+   },
+   "requirements": {
+    "image-targets": "生产openImageEditor切换custom内图片目标只改选定路径"
+   },
+   "layer2Only": {
+    "ui-switch": "编辑器下拉控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I11": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "component-background": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I11/component-background"
+   },
+   "requirements": {
+    "component-background": "生产组件背景入口配置校验保存落模板"
+   },
+   "layer2Only": {
+    "ui-bg": "背景入口按钮/取消=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I12": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "heading-background": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I12/heading-background"
+   },
+   "requirements": {
+    "heading-background": "生产标题背景入口配置校验保存"
+   },
+   "layer2Only": {
+    "ui-heading-bg": "标题背景入口按钮=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I13": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "report-background": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I13/report-background"
+   },
+   "requirements": {
+    "report-background": "生产报表背景颜色/类型切换与缺资源拒绝"
+   },
+   "layer2Only": {
+    "ui-report-bg": "色板/自定义色控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.I14": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js 缺资源/损坏",
+   "branches": {
+    "missing-reject": "tests/test_eval_review_regressions.py::test_actual_renderer_rejects_non_chart_errors",
+    "damaged": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I14/damaged"
+   },
+   "requirements": {
+    "missing-reject": "缺资源真实渲染拒绝",
+    "damaged": "损坏内容明确错误"
+   },
+   "layer2Only": {},
+   "blocker": "后台worker新context不可读IndexedDB资源（正例单列产品缺口）"
+  },
+  "CAP.I15": {
+   "group": "I",
+   "source": "frontend image-resources.js/image-components.js",
+   "branches": {
+    "late-result": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I15/late-close-editor",
+    "late-switch-report": "frontend/验证/l1-rendering-operations.test.cjs::CAP.I15/late-switch-report"
+   },
+   "requirements": {
+    "late-result": "20261221 T07 换绑（原借用 I14/damaged）：解码/存储边界可控 Promise——上传完成前关闭编辑器：上传已开始且最终返回（落定取证）；旧回包不重建草稿、零自动保存/零增版；资源已存储但未被引用",
+    "late-switch-report": "20261221 T07 新增：上传完成前切换报表：旧回包不覆盖新报表现场、不增版本；本次上传资源已存储且未被新现场引用"
+   },
+   "layer2Only": {
+    "ui-close-switch": "上传中关闭/切目标=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.K01": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "presets": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K01/presets"
+   },
+   "requirements": {
+    "presets": "四预设合法可渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K02": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "add-child": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "supply": "tests/test_component_capability_gaps.py::test_materialization_nested_child_slot",
+    "structure": "tests/test_trial_workspace.py::test_internal_content_and_nested_layout"
+   },
+   "requirements": {
+    "add-child": "加子项原项不动",
+    "supply": "嵌套子图供数",
+    "structure": "结构接受"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K03": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "delete-child": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "shared-keep": "tests/test_component_capability_gaps.py::test_binding_shared_reference_delete_keeps_others"
+   },
+   "requirements": {
+    "delete-child": "删无绑定子项",
+    "shared-keep": "共享槽保护"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K04": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "child-type": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K04/child-type-change",
+    "nested-render": "tests/test_l1_real_render_operations.py::test_render_k04_child_types"
+   },
+   "requirements": {
+    "child-type": "子图换类型",
+    "nested-render": "容器内饼图/折线子块真实渲染成实例"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K05": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "child-title": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K05-K07/child-title-show"
+   },
+   "requirements": {
+    "child-title": "改名兄弟不动"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K06": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "show-title": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K05-K07/child-title-show"
+   },
+   "requirements": {
+    "show-title": "标题显隐"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K07": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "show-frame": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K05-K07/child-title-show"
+   },
+   "requirements": {
+    "show-frame": "底框显隐"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K08": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "swap": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "swap": "交换位置内容随项"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K09": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "widen": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "wider-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K09-K10/inner-grid"
+   },
+   "requirements": {
+    "widen": "宽度增列无重叠",
+    "wider-fn": "合法放宽"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K10": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "grid-2x3": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "grid-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K09-K10/inner-grid"
+   },
+   "requirements": {
+    "grid-2x3": "2行3列容纳",
+    "grid-fn": "容纳校验"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K11": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "gap": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "gap-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K11-K13/gap-padding-overflow"
+   },
+   "requirements": {
+    "gap": "间距",
+    "gap-fn": "边界0-48"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K12": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "padding": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "padding": "内边距"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K13": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "overflow": "tests/test_l1_content_operations.py::test_custom_and_general_operations"
+   },
+   "requirements": {
+    "overflow": "滚动/裁剪"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.K14": {
+   "group": "K",
+   "source": "frontend custom-components.js + backend content ops",
+   "branches": {
+    "nest-3": "tests/test_l1_content_operations.py::test_custom_and_general_operations",
+    "nest-boundary": "frontend/验证/l1-rendering-operations.test.cjs::CAP.K14/nesting-boundary",
+    "nest-render": "tests/test_l1_real_render_operations.py::test_render_k14_nested_custom"
+   },
+   "requirements": {
+    "nest-3": "三层嵌套",
+    "nest-boundary": "深度/重复ID边界",
+    "nest-render": "嵌套容器内层图实例真实渲染"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S01": {
+   "group": "S",
+   "source": "component_contract SLOT_SHAPES",
+   "branches": {
+    "shape-line": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[line]",
+    "shape-pie": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[pie]",
+    "shape-metric": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[metric]",
+    "shape-text": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[text]",
+    "shape-table": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[table]",
+    "shape-scatter": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[scatter]",
+    "shape-heatmap": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[heatmap]",
+    "shape-sankey": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[sankey]",
+    "shape-radar": "tests/test_l1_slot_binding_operations.py::test_s01_slot_shapes[radar]",
+    "err-bad-id-prefix": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[bad-id-prefix]",
+    "err-empty-id": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[empty-id]",
+    "err-empty-label": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[empty-label]",
+    "err-unknown-shape": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[unknown-shape]",
+    "err-role-mismatch": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[role-mismatch]",
+    "err-precision-7": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[precision-7]",
+    "err-unknown-format": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[unknown-format]"
+   },
+   "requirements": {
+    "shape-line": "line声明合法",
+    "shape-pie": "pie声明合法",
+    "shape-metric": "metric声明合法",
+    "shape-text": "text声明合法",
+    "shape-table": "table声明合法",
+    "shape-scatter": "scatter声明合法",
+    "shape-heatmap": "heatmap声明合法",
+    "shape-sankey": "sankey声明合法",
+    "shape-radar": "radar声明合法",
+    "err-bad-id-prefix": "错误分支",
+    "err-empty-id": "错误分支",
+    "err-empty-label": "错误分支",
+    "err-unknown-shape": "错误分支",
+    "err-role-mismatch": "错误分支",
+    "err-precision-7": "错误分支",
+    "err-unknown-format": "错误分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S02": {
+   "group": "S",
+   "source": "SLOT_ID_RE / label",
+   "branches": {
+    "contract": "tests/test_report_architecture_closure.py::test_binding_contract",
+    "incompat": "tests/test_eval_contract_matrix.py::test_transition_rejects_incompatible_slot_shape"
+   },
+   "requirements": {
+    "contract": "槽位契约错误",
+    "incompat": "ID/类型错拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S03": {
+   "group": "S",
+   "source": "unit/语义",
+   "branches": {
+    "unit-contract": "tests/test_report_architecture_closure.py::test_binding_contract",
+    "semantic": "tests/test_component_capability_gaps.py::test_binding_semantic_difference_not_silently_reused"
+   },
+   "requirements": {
+    "unit-contract": "单位契约",
+    "semantic": "语义漂移拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S04": {
+   "group": "S",
+   "source": "slot format 枚举",
+   "branches": {
+    "legal-enum": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.S04/format-enum",
+    "reject": "tests/test_l1_slot_binding_operations.py::test_s01_slot_errors[unknown-format]"
+   },
+   "requirements": {
+    "legal-enum": "生产槽位格式枚举合法全过",
+    "reject": "非法格式拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S05": {
+   "group": "S",
+   "source": "slot precision",
+   "branches": {
+    "precision-2": "tests/test_l1_slot_binding_operations.py::test_s02_s05_label_precision"
+   },
+   "requirements": {
+    "precision-2": "源值不损失"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S06": {
+   "group": "S",
+   "source": "required",
+   "branches": {
+    "required-true": "tests/test_l1_slot_binding_operations.py::test_s06_s07_required_and_description",
+    "publish-license": "tests/test_report_architecture_closure.py::test_simulation_publish_run"
+   },
+   "requirements": {
+    "required-true": "必填",
+    "publish-license": "发布许可分支"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S07": {
+   "group": "S",
+   "source": "description",
+   "branches": {
+    "description": "tests/test_l1_slot_binding_operations.py::test_s06_s07_required_and_description"
+   },
+   "requirements": {
+    "description": "说明变更供数复用"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S08": {
+   "group": "S",
+   "source": "slotReferences 稳定path",
+   "branches": {
+    "all-positions": "tests/test_l1_slot_binding_operations.py::test_s08_references_all_positions",
+    "nested": "tests/test_component_capability_gaps.py::test_materialization_nested_child_slot",
+    "contract": "tests/test_report_architecture_closure.py::test_binding_contract"
+   },
+   "requirements": {
+    "all-positions": "全位置引用",
+    "nested": "内层引用",
+    "contract": "错误引用拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S09": {
+   "group": "S",
+   "source": "移除引用",
+   "branches": {
+    "remove-ref": "tests/test_l1_slot_binding_operations.py::test_s09_remove_reference",
+    "shared": "tests/test_component_capability_gaps.py::test_binding_shared_reference_delete_keeps_others",
+    "last": "tests/test_component_capability_gaps.py::test_binding_last_reference_delete_retained"
+   },
+   "requirements": {
+    "remove-ref": "其他引用保留",
+    "shared": "共享保护",
+    "last": "最后引用保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S10": {
+   "group": "S",
+   "source": "同槽图表共用",
+   "branches": {
+    "table-line": "tests/test_component_capability_gaps.py::test_supply_table_matches_line_series",
+    "shared": "tests/test_component_capability_gaps.py::test_binding_shared_reference_delete_keeps_others"
+   },
+   "requirements": {
+    "table-line": "值一致",
+    "shared": "共享保护"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S11": {
+   "group": "S",
+   "source": "token",
+   "branches": {
+    "two-slots": "tests/test_component_capability_gaps.py::test_materialization_two_slots_in_one_block",
+    "repeat": "tests/test_component_capability_gaps.py::test_slot_tokens_repeat_and_static",
+    "zero": "tests/test_component_capability_gaps.py::test_materialization_zero_vs_missing"
+   },
+   "requirements": {
+    "two-slots": "两槽",
+    "repeat": "重复",
+    "zero": "0/缺值"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S12": {
+   "group": "S",
+   "source": "槽参数隔离",
+   "branches": {
+    "isolation": "tests/test_l1_slot_binding_operations.py::test_s12_slot_params_isolation",
+    "window": "tests/test_component_capability_gaps.py::test_supply_explicit_absolute_window",
+    "midnight": "tests/test_component_capability_gaps.py::test_applied_cross_midnight_keeps_window"
+   },
+   "requirements": {
+    "isolation": "仅受影响供数",
+    "window": "绝对窗",
+    "midnight": "跨午夜"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S13": {
+   "group": "S",
+   "source": "新语义槽",
+   "branches": {
+    "replace-ref": "tests/test_l1_slot_binding_operations.py::test_s13_new_slot_replace_reference",
+    "drift": "tests/test_component_capability_gaps.py::test_binding_semantic_difference_not_silently_reused",
+    "null": "tests/test_component_capability_gaps.py::test_binding_null_and_semantic_change"
+   },
+   "requirements": {
+    "replace-ref": "新槽替换引用",
+    "drift": "旧语义拒",
+    "null": "空/语义"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.S14": {
+   "group": "S",
+   "source": "data-slots.js 列表选择",
+   "branches": {
+    "slot-contracts": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.S14/slot-contracts"
+   },
+   "requirements": {
+    "slot-contracts": "生产slotContracts返回已声明槽并过契约"
+   },
+   "layer2Only": {
+    "ui-switch": "列表选择/切换控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.S15": {
+   "group": "S",
+   "source": "自动生成槽",
+   "branches": {
+    "auto-generate": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.S15/auto-slots"
+   },
+   "requirements": {
+    "auto-generate": "生产generateSlotsFromTargets生成槽与引用且幂等"
+   },
+   "layer2Only": {
+    "ui-generate": "生成按钮控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.S16": {
+   "group": "S",
+   "source": "人工删槽 + 绑定清理确认链",
+   "branches": {
+    "ai-dangling": "tests/test_component_capability_gaps.py::test_binding_dangling_slot_rejected",
+    "boolean-confirm": "tests/test_a_cleanup_guards.py::test_only_boolean_true_confirms_cleanup",
+    "cleanup-plan": "tests/test_latest_design_save.py::test_binding_cleanup_confirmation",
+    "cleanup-http": "tests/test_latest_design_save.py::test_a5_binding_cleanup_http",
+    "manual-confirm-guard": "frontend/验证/l1-design-save.test.cjs::CAP.S16/late-response-guard",
+    "row-version-only": "tests/test_latest_design_save.py::test_cleanup_plan_row_version_only"
+   },
+   "requirements": {
+    "ai-dangling": "AI删绑定槽拒",
+    "boolean-confirm": "仅 JSON 布尔 true 确认清理：\"false\"/\"true\"/1/1.0/0/2/False/None 逐个 422 零写入，true 只增一版 detached 恰一份",
+    "cleanup-plan": "清理计划：未确认 422 返回影响计划零写入；基线推进后旧计划 409；确认后 detached 保留、comp-b 逐字段不变；回执失败整笔回滚",
+    "cleanup-http": "HTTP 清理链：计划含修复材料快照；confirm/reopen 推行版本使旧计划失效 409；确认成功 targets 清空 detached 恰一份；事务失败无半提交",
+    "manual-confirm-guard": "确认受理后旧响应不覆盖切换现场（sessionEpoch 推进后 200 不改写版本/内容、旧确认入口失效零写请求",
+    "row-version-only": "仅行版本推进（confirm/reopen，内容修订恒=baseRevision 精确断言）使旧计划 409 REPORT_REVISION_CONFLICT；新计划新 planId 成功一次；成功重放不多写；内层 rowVersion 篡改触发第二层字段校验"
+   },
+   "layer2Only": {
+    "ui-manual": "人工删槽确认/取消/token清理=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.B01": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "validate-inputs": "tests/test_l1_slot_binding_operations.py::test_b01_validate_inputs_basic"
+   },
+   "requirements": {
+    "validate-inputs": "输入校验"
+   },
+   "layer2Only": {
+    "ui-inputs": "添加/删除输入控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.B02": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "rename-isolation": "tests/test_l1_slot_binding_operations.py::test_b15_signature_stable_and_changes"
+   },
+   "requirements": {
+    "rename-isolation": "输入ID隔离签名"
+   },
+   "layer2Only": {
+    "ui-rename": "重命名/切换控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.B03": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "catalog-parity": "tests/test_report_architecture_closure.py::test_bound_render_parity",
+    "contract": "tests/test_report_architecture_closure.py::test_binding_contract"
+   },
+   "requirements": {
+    "catalog-parity": "目录绑定一致性",
+    "contract": "契约校验"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B04": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "objects": "tests/test_l1_slot_binding_operations.py::test_b04_b05_objects_points"
+   },
+   "requirements": {
+    "objects": "单/多对象"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B05": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "points": "tests/test_l1_slot_binding_operations.py::test_b04_b05_objects_points"
+   },
+   "requirements": {
+    "points": "测点一致"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B06": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "time-windows": "tests/test_l1_slot_binding_operations.py::test_b06_b07_b08_b13_time_windows"
+   },
+   "requirements": {
+    "time-windows": "枚举窗口"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B07": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "custom-window": "tests/test_l1_slot_binding_operations.py::test_b06_b07_b08_b13_time_windows",
+    "parity-restore": "tests/test_report_architecture_closure.py::test_bound_render_parity_restore_source_supply"
+   },
+   "requirements": {
+    "custom-window": "自定义/倒置",
+    "parity-restore": "恢复场景"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B08": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "interval": "tests/test_l1_slot_binding_operations.py::test_b06_b07_b08_b13_time_windows"
+   },
+   "requirements": {
+    "interval": "粒度条数"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B09": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "aggregations": "tests/test_l1_slot_binding_operations.py::test_b09_aggregations"
+   },
+   "requirements": {
+    "aggregations": "七种聚合/reducer"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B10": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "composite": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B10/composite"
+   },
+   "requirements": {
+    "composite": "composite签名"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B11": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "status-filter": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B11/status-filter"
+   },
+   "requirements": {
+    "status-filter": "状态筛选"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B12": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "group-by": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B12/groupBy"
+   },
+   "requirements": {
+    "group-by": "分组"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B13": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "limit": "tests/test_l1_slot_binding_operations.py::test_b06_b07_b08_b13_time_windows"
+   },
+   "requirements": {
+    "limit": "limit区别"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B14": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "empty-error": "tests/test_l1_slot_binding_operations.py::test_b14_empty_error",
+    "publish-guard": "tests/test_report_architecture_closure.py::test_simulation_publish_run"
+   },
+   "requirements": {
+    "empty-error": "empty/error",
+    "publish-guard": "发布拒绝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B15": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "signature": "tests/test_l1_slot_binding_operations.py::test_b15_signature_stable_and_changes",
+    "parity": "tests/test_component_capability_gaps.py::test_bound_preview_parity"
+   },
+   "requirements": {
+    "signature": "签名一致/变化",
+    "parity": "绑定读数"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B16": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "query-all": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B16/query-all"
+   },
+   "requirements": {
+    "query-all": "逐输入独立"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B17": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "bind-clear": "tests/test_l1_slot_binding_operations.py::test_b17_b18_slot_binding_and_clear",
+    "rebind": "tests/test_component_capability_gaps.py::test_bound_preview_parity",
+    "confirm-resubmit": "frontend/验证/l1-design-save.test.cjs::CAP.B17/confirm-resubmit-plan",
+    "resubmit-actual-baseline": "frontend/验证/l1-design-save.test.cjs::CAP.B17/resubmit-actual-baseline",
+    "plan-open-server-advance": "frontend/验证/l1-design-save.test.cjs::CAP.B17/plan-open-then-server-advance"
+   },
+   "requirements": {
+    "bind-clear": "绑定/清空契约：候选省略绑定按身份逐字段继承（权威候选相等+diff无绑定路径+丢绑定对照 source=bound）",
+    "rebind": "同槽改绑",
+    "confirm-resubmit": "生产确认处理器按原计划重提：confirmed=true/actor/planId/candidateHash/rowVersion/baseRevision 逐字段等于服务端计划，基线=原请求实际基线，重提候选=原删槽候选",
+    "resubmit-actual-baseline": "首次请求实际基线=队列观察值 5（非乐观入参 9）；未动组件/共享输入逐字段保留；重提不得静默换基线或改候选；确认入口清空后零追加提交",
+    "plan-open-server-advance": "清理计划打开期间已保存到 v6，重提仍使用计划 v5 并收到 409，保留现场"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B18": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "ai-clear-reject": "tests/test_l1_slot_binding_operations.py::test_b17_b18_slot_binding_and_clear",
+    "confirm-cancel": "frontend/验证/l1-design-save.test.cjs::CAP.B18/cancel-zero-submit"
+   },
+   "requirements": {
+    "ai-clear-reject": "AI清空拒（BINDING_WRITE_FORBIDDEN）",
+    "confirm-cancel": "生产取消清理零提交且现场保留（取消后旧确认入口失效）"
+   },
+   "layer2Only": {
+    "ui-manual-clear": "人工清除确认/取消=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.B19": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "mappers": "tests/test_l1_slot_binding_operations.py::test_b19_b20_b21_b22_mappers",
+    "materialize": "tests/test_component_capability_gaps.py::test_materialization_table_columns_and_format",
+    "scatter": "tests/test_component_capability_gaps.py::test_materialization_scatter_real_config"
+   },
+   "requirements": {
+    "mappers": "字段映射/reducer",
+    "materialize": "物化例",
+    "scatter": "散点例"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B20": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "reducers": "tests/test_report_architecture_closure.py::test_mock_supply_parity_sum_count_text_reducers"
+   },
+   "requirements": {
+    "reducers": "枚举结果"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B21": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "columns": "tests/test_component_capability_gaps.py::test_materialization_table_columns_and_format"
+   },
+   "requirements": {
+    "columns": "列顺序/值对齐"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B22": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "template": "tests/test_report_architecture_closure.py::test_mock_supply_parity_sum_count_text_reducers"
+   },
+   "requirements": {
+    "template": "文本模板"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B23": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "suggest": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B23/suggest-draft",
+    "suggest-invalid": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.B23/suggest-invalid"
+   },
+   "requirements": {
+    "suggest": "规则建议草案",
+    "suggest-invalid": "无关文本拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.B24": {
+   "group": "B",
+   "source": "backend offline_binding.py + frontend data-binding.js",
+   "branches": {
+    "stale-signature": "tests/test_l1_slot_binding_operations.py::test_b24_apply_prerequisites",
+    "full-chain": "tests/test_component_capability_gaps.py::test_binding_full_chain_apply_consistency",
+    "supply-only": "tests/test_component_capability_gaps.py::test_supply_only_apply"
+   },
+   "requirements": {
+    "stale-signature": "无效条件可观测",
+    "full-chain": "完整应用链",
+    "supply-only": "仅供数变化"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J01": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "format": "frontend/验证/l1-rendering-operations.test.cjs::CAP.J01/format"
+   },
+   "requirements": {
+    "format": "语义无变化"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J02": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "preview-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.J02-J05/validate"
+   },
+   "requirements": {
+    "preview-fn": "编辑校验函数"
+   },
+   "layer2Only": {
+    "ui-preview": "即时预览控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.J03": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "save": "tests/test_report_architecture_closure.py::test_manual_workspace",
+    "code-save": "frontend/验证/l1-design-save.test.cjs::CAP.J03/save-legal-target-only"
+   },
+   "requirements": {
+    "save": "合法保存持久化",
+    "code-save": "生产saveComponentCode合法改动只提交目标组件（非目标逐字段不动、恰好一次写请求）"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J04": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "cancel-noop": "frontend/验证/l1-workspace-operations.test.cjs::CAP.J04/cancel-noop"
+   },
+   "requirements": {
+    "cancel-noop": "生产clearComponentCodeEditor取消零变更"
+   },
+   "layer2Only": {
+    "ui-cancel": "取消/Esc控件=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.J05": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "syntax-locate": "frontend/验证/l1-rendering-operations.test.cjs::CAP.J02-J05/validate",
+    "contract-err": "tests/test_eval_review_regressions.py::test_nested_text_background_contract"
+   },
+   "requirements": {
+    "syntax-locate": "语法错可见",
+    "contract-err": "配置错误定位"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J06": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "no-change": "tests/test_component_capability_gaps.py::test_static_noop_apply",
+    "code-noop": "frontend/验证/l1-design-save.test.cjs::CAP.J06/noop-zero-write"
+   },
+   "requirements": {
+    "no-change": "无变化不增版（Apply 侧）",
+    "code-noop": "生产saveComponentCode原样保存不 commit 零写请求零增版"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J07": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "expired": "tests/test_report_architecture_closure.py::test_apply_exact_revision",
+    "code-stale": "frontend/验证/l1-design-save.test.cjs::CAP.J07/stale-zero-write"
+   },
+   "requirements": {
+    "expired": "过期保存拒绝（Apply/旧草案侧）",
+    "code-stale": "报表版本/页面/目标组件不存在三种过期路径拒绝且零写入（错误定位到 #component-json-error）"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.J08": {
+   "group": "J",
+   "source": "frontend component-code.js + backend component_contract",
+   "branches": {
+    "layout-fn": "frontend/验证/l1-rendering-operations.test.cjs::CAP.J08/layout",
+    "layout-guard": "tests/test_eval_contract_matrix.py::test_transition_rejects_layout_change"
+   },
+   "requirements": {
+    "layout-fn": "人工layout合法/越界",
+    "layout-guard": "layout保护（后端同入口）"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D01": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "catalog-read": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D01-D03/catalog-read"
+   },
+   "requirements": {
+    "catalog-read": "目录可读+字段完整"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D02": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "search-predicate": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D02/search-predicate"
+   },
+   "requirements": {
+    "search-predicate": "生产filteredReportCatalog名称/描述/字段命中+空结果+清空恢复"
+   },
+   "layer2Only": {
+    "ui-search": "搜索控件交互=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.D03": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "detail-fields": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D03/detail-fields"
+   },
+   "requirements": {
+    "detail-fields": "生产catalogDetailMarkup规定字段输出+不串项+空占位"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D04": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "custom-save": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D04/custom-save"
+   },
+   "requirements": {
+    "custom-save": "生产saveCustomCatalog合法保存可读回"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D05": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "custom-edit": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D05/custom-edit"
+   },
+   "requirements": {
+    "custom-edit": "生产编辑保留ID/改ID与基线漂移拒绝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D06": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "fields-edit": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D06/fields-edit"
+   },
+   "requirements": {
+    "fields-edit": "生产lines()多行去重去空白保序"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D07": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "add-field": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D07/add-field"
+   },
+   "requirements": {
+    "add-field": "生产add/remove-field边界与至少一字段"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D08": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "field-types": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D08/field-types"
+   },
+   "requirements": {
+    "field-types": "生产逐字段类型/语义/重名检查"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D09": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "duplicate": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D09/duplicate-id"
+   },
+   "requirements": {
+    "duplicate": "生产重复ID/重名拒且不覆盖原件"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D10": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "unsaved-confirm": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D10/unsaved-confirm"
+   },
+   "requirements": {
+    "unsaved-confirm": "生产未保存离开确认/取消不暗写"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.D11": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "stale-storage": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D11/stale-storage"
+   },
+   "requirements": {
+    "stale-storage": "生产保存整体覆盖无静默合并"
+   },
+   "layer2Only": {
+    "two-window": "真两窗口并发=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.D12": {
+   "group": "D",
+   "source": "frontend data-catalog.js/custom-catalog.js",
+   "branches": {
+    "local-boundary": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.D12/local-boundary"
+   },
+   "requirements": {
+    "local-boundary": "本地≠服务器"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.P01": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "mode-tabs": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P01/mode-tabs"
+   },
+   "requirements": {
+    "mode-tabs": "生产switchAssistantMode页签状态/会话隔离/选择"
+   },
+   "layer2Only": {
+    "ui-mode": "页签控件交互=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.P02": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "collapse": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P02/collapse"
+   },
+   "requirements": {
+    "collapse": "生产setInspectorCollapsed折叠/展开持久化"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.P03": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "sizes-key": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P03/panel-sizes"
+   },
+   "requirements": {
+    "sizes-key": "生产setWorkspacePanelSize/save持久化"
+   },
+   "layer2Only": {
+    "ui-drag": "拖动边界=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.P04": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "panel-keys": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P04/panel-keys"
+   },
+   "requirements": {
+    "panel-keys": "生产keydown 16px步进/Enter/dblclick复位"
+   },
+   "layer2Only": {
+    "ui-focus": "焦点位置=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.P05": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "enter-send": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P05/enter-send"
+   },
+   "requirements": {
+    "enter-send": "生产keydown：Enter恰好一次且换行完整"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.P06": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "composing": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P06/composing"
+   },
+   "requirements": {
+    "composing": "生产keydown：isComposing不误发送"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.P07": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "modal-esc": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P07/modal-esc"
+   },
+   "requirements": {
+    "modal-esc": "生产modal/close/Escape开关可重开"
+   },
+   "layer2Only": {
+    "focus-trap-overlay": "焦点圈与遮罩点击=真实焦点行为=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.P08": {
+   "group": "P",
+   "source": "frontend workspace-panels.js/app.js",
+   "branches": {
+    "resize": "frontend/验证/l1-local-ui-operations.test.cjs::CAP.P08/resize"
+   },
+   "requirements": {
+    "resize": "生产window resize取消缩放且发送可达"
+   },
+   "layer2Only": {
+    "visual": "窄/宽视口图表完整不遮挡=真实布局=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.R01": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "clarify-target": "tests/test_component_design_acceptance.py::test_clarification_follows_original_target",
+    "authoritative": "tests/test_eval_review_regressions.py::test_current_question_authoritative_view",
+    "resume": "tests/test_react_workflow.py::test_clarification_resumes_original_task"
+   },
+   "requirements": {
+    "clarify-target": "澄清归属",
+    "authoritative": "权威恢复",
+    "resume": "原任务续接"
+   },
+   "layer2Only": {
+    "ui-question": "页面问题恢复=第二层（P04 fake 分支已覆盖三分支）"
+   },
+   "blocker": ""
+  },
+  "CAP.R02": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "multiturn": "tests/test_trial_workspace.py::test_multiturn_starts_from_valid_proposal",
+    "preserve": "tests/test_component_design_acceptance.py::test_preview_and_style_change_preserve_data"
+   },
+   "requirements": {
+    "multiturn": "r2继承",
+    "preserve": "时间/供数继承"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R03": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "consult": "tests/test_react_workflow.py::test_direct_reply_preserves_business_state"
+   },
+   "requirements": {
+    "consult": "咨询零写入"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R04": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "after-apply": "tests/test_component_design_acceptance.py::test_new_request_after_apply_inherits_valid_conditions",
+    "midnight": "tests/test_component_capability_gaps.py::test_applied_cross_midnight_keeps_window"
+   },
+   "requirements": {
+    "after-apply": "新基线",
+    "midnight": "跨午夜"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R05": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "new-task": "tests/test_react_workflow.py::test_clarification_resumes_original_task"
+   },
+   "requirements": {
+    "new-task": "新任务续接语义"
+   },
+   "layer2Only": {
+    "ui-switch-task": "问题期间换任务的对话=第二层"
+   },
+   "blocker": ""
+  },
+  "CAP.R06": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "no-target": "tests/test_component_design_acceptance.py::test_missing_target_rejected",
+    "expired": "tests/test_component_design_acceptance.py::test_expired_execution_cannot_write"
+   },
+   "requirements": {
+    "no-target": "未选目标拒",
+    "expired": "失效执行拒"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R07": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "dedup": "tests/test_chat_streaming.py::test_duplicate_message_runs_model_once",
+    "conflict": "tests/test_chat_streaming.py::test_message_id_conflict_via_stream",
+    "isolation": "tests/test_component_design_acceptance.py::test_target_isolation"
+   },
+   "requirements": {
+    "dedup": "模型一次",
+    "conflict": "同ID异内容",
+    "isolation": "忙碌/隔离"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R08": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "delta-final": "tests/test_chat_streaming.py::test_real_http_delta_arrives_before_final",
+    "terminal": "tests/test_chat_streaming.py::test_disconnect_has_terminal_state",
+    "trace": "tests/test_report_architecture_closure.py::test_display_react_context"
+   },
+   "requirements": {
+    "delta-final": "SSE增量",
+    "terminal": "断连终态",
+    "trace": "Trace关联"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R09": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "recovery": "tests/test_report_architecture_closure.py::test_request_recovery",
+    "status-read": "tests/test_chat_streaming.py::test_status_read_does_not_generate"
+   },
+   "requirements": {
+    "recovery": "找回无二次生成",
+    "status-read": "状态读不生成"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R10": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "exact-preview": "tests/test_trial_react_acceptance.py::test_preview_apply_and_restart_are_exact",
+    "same-comp": "tests/test_component_capability_gaps.py::test_preview_same_component"
+   },
+   "requirements": {
+    "exact-preview": "确切预览",
+    "same-comp": "重复预览稳定"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R11": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "three-phase": "tests/test_component_capability_gaps.py::test_preview_same_component"
+   },
+   "requirements": {
+    "three-phase": "三时点不变"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R12": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "exact-apply": "tests/test_trial_react_acceptance.py::test_preview_apply_and_restart_are_exact",
+    "parity": "tests/test_component_capability_gaps.py::test_bound_preview_parity",
+    "apply-snapshot": "tests/test_latest_design_save.py::test_apply_and_first_revision_preserve_snapshot"
+   },
+   "requirements": {
+    "exact-apply": "精确应用",
+    "parity": "全量一致",
+    "apply-snapshot": "HTTP Apply 从基线快照继承 settings、依赖随最终定义重算、提案终态 APPLIED、首版非法定义 422 无报表写入"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R13": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "idem-race": "tests/test_report_architecture_closure.py::test_apply_exact_revision_idempotent_race_and_cross_user",
+    "exact": "tests/test_component_design_acceptance.py::test_apply_is_exact_and_idempotent"
+   },
+   "requirements": {
+    "idem-race": "并发同键/权限",
+    "exact": "幂等"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R14": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "stale": "tests/test_report_architecture_closure.py::test_apply_exact_revision",
+    "race": "tests/test_component_design_acceptance.py::test_stale_revision_and_discard_race"
+   },
+   "requirements": {
+    "stale": "旧修订/基线",
+    "race": "竞争拒绝"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R15": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "stale-cancel": "tests/test_trial_workspace.py::test_stale_and_cancelled_trial_cannot_publish",
+    "discard-race": "tests/test_component_design_acceptance.py::test_stale_revision_and_discard_race"
+   },
+   "requirements": {
+    "stale-cancel": "放弃/取消",
+    "discard-race": "迟到守卫"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R16": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "retry": "tests/test_component_design_acceptance.py::test_failure_preserves_state_and_retry",
+    "stream-fail": "tests/test_chat_streaming.py::test_stream_failure_preserves_candidate"
+   },
+   "requirements": {
+    "retry": "重试分别报告",
+    "stream-fail": "失败保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R17": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "stop-write": "tests/test_report_architecture_closure.py::test_request_recovery_stop_before_candidate_write",
+    "stop-perm": "tests/test_report_architecture_closure.py::test_actor_scope_production_writes_and_stop_permission",
+    "stop-repeat-terminal": "tests/test_report_architecture_closure.py::test_stop_repeat_and_after_terminal_preserved"
+   },
+   "requirements": {
+    "stop-write": "写前停止",
+    "stop-perm": "权限",
+    "stop-repeat-terminal": "重复停止不重复提交零新增保持 STOPPED；终态后停止返回既有终态不改判成功（候选/版本保留）"
+   },
+   "layer2Only": {},
+   "blocker": "页面停止入口 PRODUCT_GAP（既有登记）"
+  },
+  "CAP.R18": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "skipped": "tests/test_component_capability_gaps.py::test_skipped_preview_revalidate",
+    "legacy": "tests/test_report_architecture_closure.py::test_legacy_proof_recovery_supply_lost",
+    "keep-receipt": "tests/test_component_capability_gaps.py::test_revalidate_failure_keeps_receipt"
+   },
+   "requirements": {
+    "skipped": "SKIPPED补验",
+    "legacy": "丢供数重放",
+    "keep-receipt": "失败保留"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R19": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "noop": "tests/test_component_capability_gaps.py::test_static_noop_apply",
+    "supply-only": "tests/test_component_capability_gaps.py::test_supply_only_apply",
+    "manual": "tests/test_report_architecture_closure.py::test_manual_workspace",
+    "supply-consistent-read": "tests/test_latest_design_save.py::test_supply_only_change_and_consistent_read",
+    "consistent-detail": "tests/test_latest_design_save.py::test_report_detail_pins_definition_supply_and_preview"
+   },
+   "requirements": {
+    "noop": "无变化",
+    "supply-only": "仅供数",
+    "manual": "人工空保存",
+    "supply-consistent-read": "仅供数变化也增版（appliedVersion=3）+ 读回新供数（supplyId 变）+ 同内容保存不增版 + 并发屏障下一致读（钩子恰一次、首次读返回 N 原定义、独立连接核验 N+1）",
+    "consistent-detail": "同一 HTTP 组合响应 GET /api/reports/{id} 的 template/supplies/appliedPreviews 固定 v2/X（请求内钩子让第二 Store 真实提交 v3/Y，恰一次）；解除后=v3/Y；预览版本精确=2/3；错配反例证明任一关联混用被发现"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R20": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "restore-supply": "tests/test_report_architecture_closure.py::test_bound_render_parity_restore_source_supply",
+    "history": "tests/test_report_architecture_closure.py::test_design_history",
+    "restore-exact-replay": "tests/test_latest_design_save.py::test_restore_exact_source_and_replay",
+    "restore-inherited-http": "tests/test_latest_design_save.py::test_a3_restore_inherited_supply_via_http",
+    "restore-settings-semantics": "tests/test_latest_design_save.py::test_restore_source_snapshot_and_cleanup_confirmation"
+   },
+   "requirements": {
+    "restore-supply": "继承供数恢复",
+    "history": "历史/回滚",
+    "restore-exact-replay": "显式恢复按服务端来源生成新修订（同内容也增版）、同 request 重放原回执、来源不存在 404、发布指针/开关不变",
+    "restore-inherited-http": "HTTP 恢复继承供数：恢复 v3 后 A 读回 X（定义在 v2/v4 相同）、伪造来源 422 零增版、发布指针不变",
+    "restore-settings-semantics": "恢复采用源 settings（源空即空）、旧入口 template 冒充 422、原回执重放、发布状态不变"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R21": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "publish": "tests/test_report_architecture_closure.py::test_simulation_publish_run",
+    "detail": "tests/test_report_architecture_closure.py::test_simulation_publish_run_detail_snapshot",
+    "guards-backend": "tests/test_l1_publication_operations.py::test_r21_publication_invalid_and_license",
+    "guards-frontend": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/legal-submit-payload",
+    "frontend-matrix": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/blank-comment",
+    "stale-draft": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/stale-draft",
+    "stale-catalog": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/stale-catalog-same-version",
+    "invalid-binding": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/invalid-binding",
+    "sample-consent": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/warning-needs-samples",
+    "double-submit-holds-first": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/double-submit-holds-first",
+    "strict-sync-publish-refresh": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/strict-sync-publish-refresh",
+    "strict-sync-rollback-refresh": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/strict-sync-rollback-refresh",
+    "strict-sync-toggle-refresh": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/strict-sync-toggle-refresh",
+    "strict-sync-run-refresh": "frontend/验证/l1-publication-operations.test.cjs::CAP.R21/strict-sync-run-refresh"
+   },
+   "requirements": {
+    "publish": "发布校验",
+    "detail": "快照详情",
+    "guards-backend": "未绑定必填槽无许可 422 PUBLICATION_INVALID 零写入；有许可可发；绑定空数据即使有许可也拒绝；版本不存在 404 DESIGN_VERSION_NOT_FOUND",
+    "guards-frontend": "合法发布提交一次，载荷说明去空格、指定设计版本与 sampleMode",
+    "frontend-matrix": "发布说明空白时拒绝且零 POST",
+    "stale-draft": "打开弹窗后草稿版本变化，拒绝且零 POST",
+    "stale-catalog": "设计版本未变但引用目录条目变化，拒绝且零 POST",
+    "invalid-binding": "绑定校验错误，拒绝且零 POST",
+    "sample-consent": "示例数据有警告且未确认时零 POST，确认后才放行",
+    "double-submit-holds-first": "20261221 P1：连续两次真实提交仅第一笔 POST（在途标记+禁用提交）；首笔响应不改写后续弹窗；失败后可重试",
+    "strict-sync-publish-refresh": "20261221 P1：发布写入回执成功后注入列表 GET 失败→持续可见「已提交，状态待刷新」+只读刷新入口；刷新过程写请求数 0，刷新后状态更新",
+    "strict-sync-rollback-refresh": "20261221 P1：切换历史版本写入成功但读回失败→待刷新提示+只读刷新，零写请求",
+    "strict-sync-toggle-refresh": "20261221 P1：启停写入成功但读回失败→待刷新提示+只读刷新，零写请求",
+    "strict-sync-run-refresh": "20261221 P1：运行登记成功但读回失败→待刷新提示含返回的运行 ID+只读刷新，零写请求"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R22": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "freeze": "tests/test_report_architecture_closure.py::test_simulation_publish_run",
+    "detail": "tests/test_report_architecture_closure.py::test_simulation_publish_run_detail_snapshot",
+    "freeze-v1": "tests/test_l1_publication_operations.py::test_r22_publish_v1_snapshot_frozen",
+    "publish-atomic": "tests/test_l1_publication_operations.py::test_r23_publish_atomic"
+   },
+   "requirements": {
+    "freeze": "冻结",
+    "detail": "不污染",
+    "freeze-v1": "明确发布 v1：snapshot.definition/bindings 与预存 v1 完全相等；后续改草稿（标题/绑定/窗口）发布 v3 后新旧快照逐字段互不污染",
+    "publish-atomic": "三次复审：编号+插入+可选激活同一短写事务；激活失败注入→回滚（新连接复读 B 不存在/A 唯一活动/旧归档原样）；activate=False 仅插入非活动记录"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R23": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "activate": "tests/test_report_architecture_closure.py::test_simulation_publish_run",
+    "switch-unique": "tests/test_l1_publication_operations.py::test_r23_activate_switch_unique_active",
+    "concurrent-labels": "tests/test_l1_publication_operations.py::test_r23_concurrent_publish",
+    "switch-disabled-history-ui": "frontend/验证/l1-publication-operations.test.cjs::CAP.R23/rollback-switch-target",
+    "switch-disabled-history-http": "tests/test_l1_publication_operations.py::test_r23_switch_disabled_historical"
+   },
+   "requirements": {
+    "activate": "激活/切换",
+    "switch-unique": "A 活动→B 不激活→激活 B→切回 A：每次唯一活动项/启用状态/设计不回退；错 ID 与跨报表 404",
+    "concurrent-labels": "20261221 T06：两客户端各持同库独立 SQLite 连接并发发布，生产写事务前可验证屏障；fresh Store：编号 R-001/R-002 可区分、两个唯一快照、恰一个活动发布（原子回滚由 publish_atomic 保留）",
+    "switch-disabled-history-ui": "当前 B 启用时，页面按 B 的预期状态发一笔切换去停用的历史 A，设计草稿不回退",
+    "switch-disabled-history-http": "B 启用状态漂移先 409；状态匹配后成功激活停用的 A，持久化唯一活动项，草稿不增版"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R24": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "enable": "tests/test_report_architecture_closure.py::test_simulation_publish_run_detail_snapshot",
+    "disable-runs": "tests/test_l1_publication_operations.py::test_r24_disable_blocks_new_runs_keeps_archive",
+    "expected-active": "tests/test_l1_publication_operations.py::test_r24_expected_active",
+    "toggle-context": "frontend/验证/l1-publication-operations.test.cjs::CAP.R23/toggle-identity-fields",
+    "toggle-exact-target": "frontend/验证/l1-publication-operations.test.cjs::CAP.R24/exact-target-submit",
+    "toggle-already-disabled": "frontend/验证/l1-publication-operations.test.cjs::CAP.R24/double-disable-continues",
+    "toggle-active-drift": "frontend/验证/l1-publication-operations.test.cjs::CAP.R24/drift-to-B-forbidden",
+    "toggle-cancel-preflight": "frontend/验证/l1-publication-operations.test.cjs::CAP.R24/cancel-preflight",
+    "filter-server-truth": "frontend/验证/l1-publication-operations.test.cjs::CAP.R24/filter-server-truth",
+    "toggle-atomic": "tests/test_l1_publication_operations.py::test_publication_state_change_before_write_transaction[toggle]"
+   },
+   "requirements": {
+    "enable": "启停/旧归档",
+    "disable-runs": "enable=false 后显式/缺省发起运行均 409 PUBLICATION_DISABLED、运行数不增、旧归档可读；重新启用后新增一条；active 与 enabled 区分",
+    "expected-active": "启停携带活动身份及目标的启用状态；活动身份漂移或跨报 409；旧调用兼容",
+    "toggle-context": "启停弹窗记录活动身份、原启用状态与所选目标值",
+    "toggle-exact-target": "提交用户所选的启停目标值",
+    "toggle-already-disabled": "并发已停用时不反向启用",
+    "toggle-active-drift": "活动项从 A 切到 B 后不提交启停",
+    "toggle-cancel-preflight": "启停预检未完成时取消，预检回包不能再触发写入",
+    "filter-server-truth": "20261221 P2：隔离样例故意使本地缓存与服务端相反——两种筛选各自只出现符合服务端 enabled 的报表，行状态与筛选同源",
+    "toggle-atomic": "独立连接先停用 A，旧启用状态条件返回 409，保留竞争方写入"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R25": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "run-ok": "tests/test_report_architecture_closure.py::test_simulation_publish_run",
+    "exact-archive": "tests/test_l1_publication_operations.py::test_r25_normal_run_exact_archive",
+    "expected-active-run": "tests/test_l1_publication_operations.py::test_r25_expected_active",
+    "run-ui-drift": "frontend/验证/l1-publication-operations.test.cjs::CAP.R25/run-drift-stops",
+    "run-ui-exact-target": "frontend/验证/l1-publication-operations.test.cjs::CAP.R25/run-normal-submits-A",
+    "run-ui-double-click": "frontend/验证/l1-publication-operations.test.cjs::CAP.R25/double-click-one-post",
+    "run-cancel-preflight": "frontend/验证/l1-publication-operations.test.cjs::CAP.R25/cancel-preflight",
+    "run-atomic-disabled": "tests/test_l1_publication_operations.py::test_publication_state_change_before_write_transaction[run-disabled]",
+    "run-atomic-switched": "tests/test_l1_publication_operations.py::test_publication_state_change_before_write_transaction[run-switched]",
+    "run-registered-before-switch": "tests/test_l1_publication_operations.py::test_r25_registered_run_survives_later_switch"
+   },
+   "requirements": {
+    "run-ok": "completed且failures=[]",
+    "exact-archive": "POST/详情/重开 Store 三处 completed 且 failures==[]；组件×槽位×来源集合精确匹配；独立预计算预期全量数值/时间轴逐一相等；materialized 系列=预期序列+轴非空；改中间一点/遗漏一槽/系列未灌入三个负对照同一判据必败",
+    "expected-active-run": "确认运行 A 后活动变 B 或请求目标与预期不一致均 409 零归档；兼容旧显式运行",
+    "run-ui-drift": "页面预检发现活动项已切换，零运行提交",
+    "run-ui-exact-target": "正常运行只提交 A 并携带预期活动身份",
+    "run-ui-double-click": "双击不会重复发起运行，失败后可恢复",
+    "run-cancel-preflight": "手动运行预检未完成时取消，预检回包不能再发起运行",
+    "run-atomic-disabled": "独立连接先停用 A，运行 409 PUBLICATION_DISABLED 且零归档",
+    "run-atomic-switched": "独立连接先切换 B，运行 A 返回 409 ACTIVE_PUBLICATION_CHANGED 且零归档",
+    "run-registered-before-switch": "A 的运行事务先提交，独立连接之后可切 B，唯一归档继续关联 A"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R26": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "negatives": "tests/test_report_architecture_closure.py::test_simulation_publish_run_detail_snapshot",
+    "failure-archive": "tests/test_l1_publication_operations.py::test_r26_failure_archive_and_runner_crash",
+    "ab-identity": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/ab-identity",
+    "supply-restore": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/supply-restore",
+    "running-and-failed-visible": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/running-and-failed-visible",
+    "archive-first-open-visible": "tests/test_l1_publication_operations.py::test_r27_archive_chart_first_open",
+    "draw-after-response": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/archive-draw-after-response",
+    "detail-late-response": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/detail-late-response",
+    "list-status-rows": "frontend/验证/l1-publication-operations.test.cjs::CAP.R26/list-status-rows"
+   },
+   "requirements": {
+    "negatives": "负例归档",
+    "failure-archive": "供数边界注入 empty/bound_error/混合（双槽可区分：comp-a 成功+comp-demo 失败恰一个且 ID/kind/消息正确、失败槽不残留成功数据、成功槽物化保持）；运行器抛可识别异常→failed+error+结束时间；恰 N 条唯一记录、重读一致、发布快照未损坏",
+    "ab-identity": "20261221 T01：分别同步 A、B 后点开 A 的真实监听器——实际请求 A 的 runId、归档身份与渲染值取 A（同一 runId 反混淆对照）",
+    "supply-restore": "20261221 T01/T04：归档临时供数在渲染正常与异常路径都还原（供数替换后让渲染函数抛错，以引用+内容相等验证 finally）",
+    "running-and-failed-visible": "20261221 T01：running 详情不静默、failed 显示错误与失败槽",
+    "archive-first-open-visible": "20261221 T03：真实 Chrome 从列表点「查看快照」首开即绘——无 pageerror（旧缺陷 null.querySelectorAll）、echarts 实例+真实 canvas（宽>0）、完整 x 轴与每条 series 顺序数值=预设归档；草稿改空绑定使误用当前供数必画空；无手动 draw/resize",
+    "draw-after-response": "20261221 P1：绘图只发生在详情回包落到预览节点之后（旧缺陷回包前绘图=首开空白）",
+    "detail-late-response": "20261221 P1：两个详情请求逆序完成时保持后一次用户选择，旧回包不夺回界面",
+    "list-status-rows": "20261221 P1：生产列表函数逐行核对 running/completed/completed_with_failures/failed 及未知状态的保守占位文字"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R27": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "old-run": "tests/test_report_architecture_closure.py::test_simulation_publish_run_detail_snapshot",
+    "archives-isolated": "tests/test_l1_publication_operations.py::test_r27_two_runs_archives_isolated",
+    "run-list-identity": "tests/test_l1_publication_operations.py::test_r27_run_list_identity",
+    "missing-publication-placeholder": "frontend/验证/l1-publication-operations.test.cjs::CAP.R27/missing-publication-placeholder",
+    "detail-no-cache-null-pub": "frontend/验证/l1-publication-operations.test.cjs::CAP.R27/detail-no-cache-null-pub"
+   },
+   "requirements": {
+    "old-run": "旧run等于归档",
+    "archives-isolated": "两个发布两次运行（绑定/窗口/序列可辨）；改当前设计并重开 Store 后按 runId 完整比较：各自归档一致、两条结果有差异且不可互换、各自冻结绑定快照也可区分（A=yesterday/B=custom）",
+    "run-list-identity": "三次复审：运行列表 label/design_version 按 snapshot_id 关联历史发布（LEFT JOIN）；发布缺失占位 None 且旧记录可查；不拿当前设计版填旧运行",
+    "missing-publication-placeholder": "20261221 T01：旧记录发布缺失占位且记录可查（--（发布记录缺失）），无空对象异常",
+    "detail-no-cache-null-pub": "20261221 P2：无本地运行缓存上下文打开缺发布旧记录——显示被请求 runId/状态/结果占位；实际 404 仍单独明确提示"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  },
+  "CAP.R28": {
+   "group": "R",
+   "source": "backend report_agent/workspace/chat_streaming + frontend report-assistant",
+   "branches": {
+    "restart": "tests/test_component_capability_gaps.py::test_restart_reopens_migrated_db_safely",
+    "applied": "tests/test_component_design_acceptance.py::test_applied_data_restores_after_restart",
+    "history": "tests/test_report_architecture_closure.py::test_design_history"
+   },
+   "requirements": {
+    "restart": "重建恢复",
+    "applied": "版本供数读回",
+    "history": "历史身份"
+   },
+   "layer2Only": {},
+   "blocker": ""
+  }
+ },
+ "instances": {
+  "CAP.W07/schema-18": [
+   "bar",
+   "bar-horizontal",
+   "custom",
+   "donut",
+   "funnel",
+   "gauge",
+   "heatmap",
+   "image",
+   "line",
+   "metrics",
+   "pie",
+   "radar",
+   "rose",
+   "sankey",
+   "scatter",
+   "stacked",
+   "table",
+   "text"
+  ],
+  "CAP.G04/directed-306": [
+   "bar-horizontal__bar",
+   "bar-horizontal__custom",
+   "bar-horizontal__donut",
+   "bar-horizontal__funnel",
+   "bar-horizontal__gauge",
+   "bar-horizontal__heatmap",
+   "bar-horizontal__image",
+   "bar-horizontal__line",
+   "bar-horizontal__metrics",
+   "bar-horizontal__pie",
+   "bar-horizontal__radar",
+   "bar-horizontal__rose",
+   "bar-horizontal__sankey",
+   "bar-horizontal__scatter",
+   "bar-horizontal__stacked",
+   "bar-horizontal__table",
+   "bar-horizontal__text",
+   "bar__bar-horizontal",
+   "bar__custom",
+   "bar__donut",
+   "bar__funnel",
+   "bar__gauge",
+   "bar__heatmap",
+   "bar__image",
+   "bar__line",
+   "bar__metrics",
+   "bar__pie",
+   "bar__radar",
+   "bar__rose",
+   "bar__sankey",
+   "bar__scatter",
+   "bar__stacked",
+   "bar__table",
+   "bar__text",
+   "custom__bar",
+   "custom__bar-horizontal",
+   "custom__donut",
+   "custom__funnel",
+   "custom__gauge",
+   "custom__heatmap",
+   "custom__image",
+   "custom__line",
+   "custom__metrics",
+   "custom__pie",
+   "custom__radar",
+   "custom__rose",
+   "custom__sankey",
+   "custom__scatter",
+   "custom__stacked",
+   "custom__table",
+   "custom__text",
+   "donut__bar",
+   "donut__bar-horizontal",
+   "donut__custom",
+   "donut__funnel",
+   "donut__gauge",
+   "donut__heatmap",
+   "donut__image",
+   "donut__line",
+   "donut__metrics",
+   "donut__pie",
+   "donut__radar",
+   "donut__rose",
+   "donut__sankey",
+   "donut__scatter",
+   "donut__stacked",
+   "donut__table",
+   "donut__text",
+   "funnel__bar",
+   "funnel__bar-horizontal",
+   "funnel__custom",
+   "funnel__donut",
+   "funnel__gauge",
+   "funnel__heatmap",
+   "funnel__image",
+   "funnel__line",
+   "funnel__metrics",
+   "funnel__pie",
+   "funnel__radar",
+   "funnel__rose",
+   "funnel__sankey",
+   "funnel__scatter",
+   "funnel__stacked",
+   "funnel__table",
+   "funnel__text",
+   "gauge__bar",
+   "gauge__bar-horizontal",
+   "gauge__custom",
+   "gauge__donut",
+   "gauge__funnel",
+   "gauge__heatmap",
+   "gauge__image",
+   "gauge__line",
+   "gauge__metrics",
+   "gauge__pie",
+   "gauge__radar",
+   "gauge__rose",
+   "gauge__sankey",
+   "gauge__scatter",
+   "gauge__stacked",
+   "gauge__table",
+   "gauge__text",
+   "heatmap__bar",
+   "heatmap__bar-horizontal",
+   "heatmap__custom",
+   "heatmap__donut",
+   "heatmap__funnel",
+   "heatmap__gauge",
+   "heatmap__image",
+   "heatmap__line",
+   "heatmap__metrics",
+   "heatmap__pie",
+   "heatmap__radar",
+   "heatmap__rose",
+   "heatmap__sankey",
+   "heatmap__scatter",
+   "heatmap__stacked",
+   "heatmap__table",
+   "heatmap__text",
+   "image__bar",
+   "image__bar-horizontal",
+   "image__custom",
+   "image__donut",
+   "image__funnel",
+   "image__gauge",
+   "image__heatmap",
+   "image__line",
+   "image__metrics",
+   "image__pie",
+   "image__radar",
+   "image__rose",
+   "image__sankey",
+   "image__scatter",
+   "image__stacked",
+   "image__table",
+   "image__text",
+   "line__bar",
+   "line__bar-horizontal",
+   "line__custom",
+   "line__donut",
+   "line__funnel",
+   "line__gauge",
+   "line__heatmap",
+   "line__image",
+   "line__metrics",
+   "line__pie",
+   "line__radar",
+   "line__rose",
+   "line__sankey",
+   "line__scatter",
+   "line__stacked",
+   "line__table",
+   "line__text",
+   "metrics__bar",
+   "metrics__bar-horizontal",
+   "metrics__custom",
+   "metrics__donut",
+   "metrics__funnel",
+   "metrics__gauge",
+   "metrics__heatmap",
+   "metrics__image",
+   "metrics__line",
+   "metrics__pie",
+   "metrics__radar",
+   "metrics__rose",
+   "metrics__sankey",
+   "metrics__scatter",
+   "metrics__stacked",
+   "metrics__table",
+   "metrics__text",
+   "pie__bar",
+   "pie__bar-horizontal",
+   "pie__custom",
+   "pie__donut",
+   "pie__funnel",
+   "pie__gauge",
+   "pie__heatmap",
+   "pie__image",
+   "pie__line",
+   "pie__metrics",
+   "pie__radar",
+   "pie__rose",
+   "pie__sankey",
+   "pie__scatter",
+   "pie__stacked",
+   "pie__table",
+   "pie__text",
+   "radar__bar",
+   "radar__bar-horizontal",
+   "radar__custom",
+   "radar__donut",
+   "radar__funnel",
+   "radar__gauge",
+   "radar__heatmap",
+   "radar__image",
+   "radar__line",
+   "radar__metrics",
+   "radar__pie",
+   "radar__rose",
+   "radar__sankey",
+   "radar__scatter",
+   "radar__stacked",
+   "radar__table",
+   "radar__text",
+   "rose__bar",
+   "rose__bar-horizontal",
+   "rose__custom",
+   "rose__donut",
+   "rose__funnel",
+   "rose__gauge",
+   "rose__heatmap",
+   "rose__image",
+   "rose__line",
+   "rose__metrics",
+   "rose__pie",
+   "rose__radar",
+   "rose__sankey",
+   "rose__scatter",
+   "rose__stacked",
+   "rose__table",
+   "rose__text",
+   "sankey__bar",
+   "sankey__bar-horizontal",
+   "sankey__custom",
+   "sankey__donut",
+   "sankey__funnel",
+   "sankey__gauge",
+   "sankey__heatmap",
+   "sankey__image",
+   "sankey__line",
+   "sankey__metrics",
+   "sankey__pie",
+   "sankey__radar",
+   "sankey__rose",
+   "sankey__scatter",
+   "sankey__stacked",
+   "sankey__table",
+   "sankey__text",
+   "scatter__bar",
+   "scatter__bar-horizontal",
+   "scatter__custom",
+   "scatter__donut",
+   "scatter__funnel",
+   "scatter__gauge",
+   "scatter__heatmap",
+   "scatter__image",
+   "scatter__line",
+   "scatter__metrics",
+   "scatter__pie",
+   "scatter__radar",
+   "scatter__rose",
+   "scatter__sankey",
+   "scatter__stacked",
+   "scatter__table",
+   "scatter__text",
+   "stacked__bar",
+   "stacked__bar-horizontal",
+   "stacked__custom",
+   "stacked__donut",
+   "stacked__funnel",
+   "stacked__gauge",
+   "stacked__heatmap",
+   "stacked__image",
+   "stacked__line",
+   "stacked__metrics",
+   "stacked__pie",
+   "stacked__radar",
+   "stacked__rose",
+   "stacked__sankey",
+   "stacked__scatter",
+   "stacked__table",
+   "stacked__text",
+   "table__bar",
+   "table__bar-horizontal",
+   "table__custom",
+   "table__donut",
+   "table__funnel",
+   "table__gauge",
+   "table__heatmap",
+   "table__image",
+   "table__line",
+   "table__metrics",
+   "table__pie",
+   "table__radar",
+   "table__rose",
+   "table__sankey",
+   "table__scatter",
+   "table__stacked",
+   "table__text",
+   "text__bar",
+   "text__bar-horizontal",
+   "text__custom",
+   "text__donut",
+   "text__funnel",
+   "text__gauge",
+   "text__heatmap",
+   "text__image",
+   "text__line",
+   "text__metrics",
+   "text__pie",
+   "text__radar",
+   "text__rose",
+   "text__sankey",
+   "text__scatter",
+   "text__stacked",
+   "text__table"
+  ],
+  "CAP.G04/same-18": [
+   "bar",
+   "bar-horizontal",
+   "custom",
+   "donut",
+   "funnel",
+   "gauge",
+   "heatmap",
+   "image",
+   "line",
+   "metrics",
+   "pie",
+   "radar",
+   "rose",
+   "sankey",
+   "scatter",
+   "stacked",
+   "table",
+   "text"
+  ]
+ }
+}

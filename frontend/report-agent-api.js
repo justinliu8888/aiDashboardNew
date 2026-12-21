@@ -4,9 +4,16 @@
 const AGENT_USER='tester';
 function apiBase(){return '';}
 async function apiFetch(path,opts={}){
- const res=await fetch(apiBase()+path,{headers:{'Content-Type':'application/json','X-User':AGENT_USER},...opts});
+ const {timeoutMs=15000,...requestOpts}=opts;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),timeoutMs);
+ try{
+ const signal=requestOpts.signal?AbortSignal.any([requestOpts.signal,controller.signal]):controller.signal;
+ const res=await fetch(apiBase()+path,{headers:{'Content-Type':'application/json','X-User':AGENT_USER},...requestOpts,signal});
  const text=await res.text();
- let body=null;try{body=text?JSON.parse(text):null;}catch{body=null;}
+ let body=null;try{body=text?JSON.parse(text):null;}catch{
+  if(res.ok){const err=new Error('服务响应无法解析，请核对后台结果后重试');err.code='RESPONSE_INVALID';throw err;}
+ }
  if(!res.ok){
   const detail=body&&body.detail?body.detail:body;
   const err=new Error((detail&&detail.message)||('请求失败 '+res.status));
@@ -19,13 +26,44 @@ async function apiFetch(path,opts={}){
   throw err;
  }
  return body;
+ }catch(err){
+  if(controller.signal.aborted){const timeout=new Error('请求超时，请核对后台结果后重试');timeout.code='REQUEST_TIMEOUT';throw timeout;}
+  throw err;
+ }finally{clearTimeout(timer);}
 }
 async function fetchSystemInfo(){return apiFetch('/api/system/info');}
 async function fetchServerReports(){const r=await apiFetch('/api/reports?user='+encodeURIComponent(AGENT_USER));return r.reports||[];}
-async function fetchReportState(reportId){return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'?user='+encodeURIComponent(AGENT_USER));}
+async function fetchReportState(reportId,options={}){return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'?user='+encodeURIComponent(AGENT_USER),options);}
+async function fetchReportVersion(reportId,version){
+ return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/versions/'+encodeURIComponent(version)+'?user='+encodeURIComponent(AGENT_USER));
+}
 async function createServerReport(name,template){return apiFetch('/api/reports',{method:'POST',body:JSON.stringify({name,template,owner:AGENT_USER})});}
-async function saveReportDefinition(reportId,template,baseVersion,summary){
- return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/definitions',{method:'POST',body:JSON.stringify({template,baseVersion,summary,idempotencyKey:null})});
+async function saveReportDefinition(reportId,template,baseVersion,summary,bindingCleanup,options={}){
+ // A5（20261217）：bindingCleanup 为服务端清理计划的确认提交（可选）。
+ return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/definitions',{method:'POST',body:JSON.stringify({template,baseVersion,summary,
+  ...(bindingCleanup?{bindingCleanup}:{}),...(options.requestId?{requestId:options.requestId}:{}),
+  ...(options.restoreOfVersion!=null?{restoreOfVersion:options.restoreOfVersion}:{})})});
+}
+// W20 复审补修（20261220）：服务端报表确认锁定/另开草稿走权威状态接口。
+// 复用 apiFetch（身份=现有 AGENT_USER 查询参数）；返回完整响应并校验
+// success、data.reportId、data.state、data.rowVersion。接口没有完整模板，
+// 不能把 data 当完整报表。
+async function setReportDraftState(reportId,confirm,expectedRowVersion,requestId){
+ const resp=await apiFetch('/smartReport/design/'+(confirm?'confirm':'reopen')+'?user='+encodeURIComponent(AGENT_USER),{method:'POST',body:JSON.stringify({requestId,reportId,expectedRowVersion})});
+ // 三次复审 §3.2：success、code、ID、目标状态与有效行版本；禁 null/空串当 0
+ if(!resp||resp.success!==true||resp.code!==200){const err=new Error((resp&&resp.message)||'后台未确认本次状态变更');err.code=(resp&&resp.code)||'STATE_FAILED';err.status=(resp&&resp.status);throw err;}
+ const data=resp.data||{};
+ if(data.reportId!==reportId){const err=new Error('状态回包与原报表不一致');err.code='STATE_MISMATCH';throw err;}
+ if(data.state!==(confirm?'CONFIRMED':'EDITABLE')){const err=new Error('状态回包缺少目标锁态');err.code='STATE_INVALID';throw err;}
+ const rv=Number(data.rowVersion);
+ if(data.rowVersion===null||data.rowVersion===''||!Number.isInteger(rv)||rv<1){const err=new Error('状态回包行版本无效');err.code='ROW_VERSION_INVALID';throw err;}
+ return resp;
+}
+async function confirmReportDraft(reportId,expectedRowVersion,requestId){return setReportDraftState(reportId,true,expectedRowVersion,requestId);}
+async function reopenReportDraft(reportId,expectedRowVersion,requestId){return setReportDraftState(reportId,false,expectedRowVersion,requestId);}
+async function fetchDefinitionReceipt(reportId,requestId,restoreOfVersion){
+ const query=restoreOfVersion!=null?'?restore_of_version='+encodeURIComponent(restoreOfVersion):'';
+ return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/definitions/by-request/'+encodeURIComponent(requestId)+query,{timeoutMs:5000});
 }
 async function fetchAgentSession(reportId){return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/component/session?user='+encodeURIComponent(AGENT_USER));}
 async function sendComponentChat(reportId,payload){

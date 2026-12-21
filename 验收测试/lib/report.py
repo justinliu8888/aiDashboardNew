@@ -272,8 +272,74 @@ def render_case(batch_dir: Path, case_id: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
+def render_l1_ledger(batch_dir: Path) -> Path | None:
+    """L1 批次能力账本页：逐能力/逐分支结果 + 受阻明细 + 身份信息（封账交付）。"""
+    ledger_path = batch_dir / "覆盖账本.json"
+    if not ledger_path.exists():
+        return None
+    book = _load(ledger_path) or {}
+    meta = _load(batch_dir / "批次.json") or {}
+    ledger = book.get("ledger") or {}
+    summary = book.get("summary") or {}
+    out = []
+    out.append("<!doctype html><meta charset='utf-8'><title>能力账本</title>")
+    out.append(f"<style>{CSS}</style>")
+    out.append(f"<header><h1>第一层能力账本 · {esc(meta.get('batch', batch_dir.name))}</h1>"
+               f"<div class='sub'>runId {esc(meta.get('runId'))} · frozenHash {esc((meta.get('frozenHash') or '')[:16])}… "
+               f"· selectionHash {esc((meta.get('selectionHash') or '')[:16])}… · capIds {esc(len(meta.get('capIds') or []))} 项 "
+               f"· selectionCount {esc(meta.get('selectionCount'))}</div></header><main>")
+    out.append("<div class='card'><h2>汇总</h2>"
+               f"<p>能力 {summary.get('caps')} = <span class='ok'>完整 {summary.get('full')}</span> · "
+               f"<span class='warn'>部分 {summary.get('partial')}</span> · "
+               f"<span class='bad'>缺失 {summary.get('missing')}</span> · "
+               f"<span class='badge PRODUCT_GAP'>受阻 {summary.get('blocked')}</span></p>"
+               f"<p>分支 PASS/FAIL/SKIP/MISSING = {book.get('branchPass')}/{book.get('branchFail')}/"
+               f"{book.get('branchSkip')}/{book.get('branchMissing')}（证据：audit/backend.xml + node-results.json）</p></div>")
+    STATUS_BADGE = {"完整": "PASS", "BLOCKED（部分）": "PRODUCT_GAP",
+                    "部分": "EVIDENCE_MISSING", "缺失": "FAIL"}
+    out.append("<div class='card'><h2>逐能力状态（按账本范围）</h2><table>"
+               "<tr><th>CAP</th><th>状态</th><th>分支 PASS/总数</th><th>layer2Only</th><th>blocker/备注</th></tr>")
+    for cid in sorted(ledger):
+        cap = ledger[cid]
+        total = len(cap.get("branches") or [])
+        passed = len([b for b in cap.get("branches", []) if b.get("result") == "PASS"])
+        badge = STATUS_BADGE.get(cap.get("status"), "NOT_RUN")
+        note = esc(cap.get("blocker") or "")
+        out.append(f"<tr data-status='{badge}'><td>{esc(cid)}</td>"
+                   f"<td><span class='badge {badge}'>{esc(cap.get('status'))}</span></td>"
+                   f"<td>{passed}/{total}</td><td>{len(cap.get('layer2Only') or [])}</td><td>{note}</td></tr>")
+    out.append("</table></div>")
+    out.append("<div class='card'><h2>逐分支明细</h2><table>"
+               "<tr><th>CAP/分支</th><th>结果</th><th>测试节点</th><th>断言要求</th><th>备注</th></tr>")
+    for cid in sorted(ledger):
+        for br in ledger[cid].get("branches", []):
+            badge = {"PASS": "PASS", "FAIL": "FAIL", "SKIP": "NOT_RUN",
+                     "MISSING": "EVIDENCE_MISSING"}.get(br.get("result"), "NOT_RUN")
+            out.append(f"<tr data-status='{badge}'><td>{esc(cid)}/{esc(br.get('branchId'))}</td>"
+                       f"<td><span class='badge {badge}'>{esc(br.get('result'))}</span></td>"
+                       f"<td><code>{esc(br.get('node'))}</code></td>"
+                       f"<td>{esc(br.get('requirement'))}</td><td>{esc(br.get('note') or '')}</td></tr>")
+        for lid, reason in ledger[cid].get("layer2Only", []):
+            out.append(f"<tr data-status='NOT_RUN'><td>{esc(cid)}/{esc(lid)}</td>"
+                       f"<td><span class='badge NOT_RUN'>layer2Only</span></td><td>—</td>"
+                       f"<td>{esc(reason)}</td><td>第二层交互分支（登记理由）</td></tr>")
+    out.append("</table></div></main>")
+    p = batch_dir / "能力账本.html"
+    p.write_text("\n".join(out), encoding="utf-8")
+    return p
+
+
 def render_all(batch_dir: Path) -> None:
     render_batch(batch_dir)
+    ledger_page = render_l1_ledger(batch_dir)
+    if ledger_page is not None and (batch_dir / "查看报告.html").exists():
+        # 总览插入能力账本入口
+        overview = (batch_dir / "查看报告.html").read_text(encoding="utf-8")
+        if "能力账本.html" not in overview:
+            entry = ("<div class='card'><h2>第一层能力账本</h2>"
+                     "<p><a href='能力账本.html'>打开逐能力/逐分支账本</a>（含受阻明细与layer2Only登记）</p></div>")
+            overview = overview.replace("<main>", "<main>" + entry, 1)
+            (batch_dir / "查看报告.html").write_text(overview, encoding="utf-8")
     rows = _load_rows(batch_dir / "results.jsonl")
     seen = []
     for r in rows:

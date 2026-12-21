@@ -51,7 +51,8 @@ if(componentExampleUpdated||deviceHealthExampleUpdated||dataSlotsExampleUpdated)
 function save(){normalizeComponentConfigs(state);state.designStep=step;ensureReportAssistant();state.lastActiveReportId=state.activeReportId||state.lastActiveReportId;state.reportImportMap=state.reportImportMap||{};if(state.activeReportId){state.designs||={};state.designs[state.activeReportId]=clone({template:state.template,versions:state.versions,confirmed:state.confirmed,version:state.version,messages:state.messages,assistant:state.assistant,designStep:step});}try{localStorage.setItem(KEY,JSON.stringify(state));}catch{toast('浏览器存储不可用，草稿仅保留在当前页面');}}
 function icons(){if(window.lucide)lucide.createIcons();}
 function toast(text){$('#toast').textContent=text;$('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,2800);}
-function modal(title,body,actions){clearComponentCodeEditor();clearTextEditor();clearDataEditor();clearImageEditor();$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;$('#modal-actions').innerHTML=actions||btn('关闭','close');$('#overlay').hidden=false;icons();$('#overlay button').focus();}
+let modalEpoch=0;
+function modal(title,body,actions){modalEpoch++;clearComponentCodeEditor();clearTextEditor();clearDataEditor();clearImageEditor();$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;$('#modal-actions').innerHTML=actions||btn('关闭','close');$('#overlay').hidden=false;icons();$('#overlay button').focus();}
 let priorFocus;
 let canvasFullscreenState=null;
 function setCanvasFullscreen(enabled){
@@ -66,7 +67,7 @@ function setCanvasFullscreen(enabled){
  const target=enabled?$('.canvas-exit'):canvasFullscreenState?.focus?.isConnected?canvasFullscreenState.focus:$('.workbar [data-action=fullscreen]');
  target?.focus({preventScroll:true});if(!enabled)canvasFullscreenState=null;
 }
-function close(){ $('#overlay').hidden=true;clearComponentCodeEditor();clearTextEditor();clearDataEditor();clearImageEditor();clearBindingEditor();clearAssistantPreview();clearCustomCatalogEditor();clearPublicationDialog();clearSlotEditor();$('.modal').classList.remove('grid-dialog','component-dialog','code-dialog','text-dialog','data-dialog','image-dialog','report-background-dialog');priorFocus?.focus({preventScroll:true});}
+function close(){ modalEpoch++;$('#overlay').hidden=true;clearComponentCodeEditor();clearTextEditor();clearDataEditor();clearImageEditor();clearBindingEditor();clearAssistantPreview();clearCustomCatalogEditor();clearPublicationDialog();clearSlotEditor();$('.modal').classList.remove('grid-dialog','component-dialog','code-dialog','text-dialog','data-dialog','image-dialog','report-background-dialog');priorFocus?.focus({preventScroll:true});}
 function navigate(next){if(next!=='design')setCanvasFullscreen(false);page=next;filter='';statusFilter='';pageNum=1;location.hash=next;render();window.scrollTo(0,0);}
 function dataTable(headers,rows){return `<div class="table-wrap"><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${headers.length}" class="empty">暂无符合条件的记录</td></tr>`}</tbody></table></div>`;}
 function pager(total){return `<div class="pager"><span>共 ${total} 条</span><div class="row">${btn('‹','prev','',false,total<=20?'disabled':'')}<span>${pageNum}</span>${btn('›','next','',false,total<=20?'disabled':'')}<select aria-label="每页条数"><option>20条 / 页</option></select></div></div>`;}
@@ -154,7 +155,12 @@ function openPolicyEditor(record){
 function template(title='机房能耗日报'){return {title,accent:'#4272ff',sections:[{id:'summary',title:'能耗概览',type:'metrics'},{id:'trend',title:'分时能耗趋势',type:'line'},{id:'ranking',title:'设备能耗排名',type:'table'},{id:'anomaly',title:'异常设备',type:'text'}]};}
 function commit(t,summary){t=clone(t);t.grid=reportGrid(t.grid||activeGrid());const plan=layoutPlan(t.sections,t.grid);t.sections.forEach(c=>{if(plan.positions[c.id])c.layout=plan.positions[c.id];else delete c.layout;});state.template=t;state.version++;state.versions.push({version:state.version,template:clone(t),summary,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})});state.confirmed=false;save();
  if(state.activeReportId&&state.serverReportIds&&state.serverReportIds.has(state.activeReportId)){
-  enqueueReportSave(state.activeReportId,t,state.version-1,summary).catch(err=>toast('服务端保存失败：'+err.message+(err.traceId?('（trace '+err.traceId+'）'):'')));
+  enqueueReportSave(state.activeReportId,t,state.version-1,summary).catch(err=>{
+   // A5（20261217）：服务端清理清单已弹窗展示（确认/取消）——不是保存失败 toast，
+   // 等待用户确认后按精确计划重发；取消则保留本地编辑现场。
+   if(err.code==='BINDING_CLEANUP_REQUIRED'||err.code==='CLEANUP_PENDING')return;
+   toast('服务端保存失败：'+err.message+(err.traceId?('（trace '+err.traceId+'）'):''));
+  });
  }}
 function message(text,meta='',role='agent'){state.messages.push({role,text,meta});save();}
 function paper(t=state.template,interactive=true){const g=reportGrid(t?.grid||activeGrid()),plan=layoutPlan(t?.sections||[],g);if(!t)return `<div class="paper" style="${reportBackgroundStyle(t)}" data-background-type="${esc(getReportBackground(t).type)}">${renderReportBackground(t)}${renderReportHeading(null,interactive)}${interactive?'<div class="empty-report-actions">'+btn('生成能耗日报示例','generate','sparkles',true)+'</div>':''}<div class="report-component-grid" style="--report-cols:${g.columns};--report-rows:${g.rows}">${interactive?canvasCells(g):''}</div></div>`;if(!interactive)return renderPaperStatic(t,g,plan);return `<div class="paper" style="--paper-accent:${t.accent};${reportBackgroundStyle(t)}" data-background-type="${esc(getReportBackground(t).type)}">${renderReportBackground(t)}${getReportHeading(t).position==='top'?renderReportHeading(t,interactive):''}<div class="report-component-grid" style="--report-cols:${g.columns};--report-rows:${g.rows}">${interactive?canvasCells(g,plan.positions):''}${t.sections.map(s=>`<div class="paper-component ${selected===s.id&&interactive?'selected':''}" data-show-frame="${s.showFrame!==false}" style="${plan.positions[s.id]?`grid-column:${plan.positions[s.id].x+1}/span ${plan.positions[s.id].w};grid-row:${plan.positions[s.id].y+1}/span ${plan.positions[s.id].h}`:'grid-column:1/-1'}" ${interactive?`data-select="${s.id}" tabindex="${document.body.classList.contains('canvas-full')?-1:0}" role="button" aria-label="选择${esc(s.title)}"`:''}>${renderComponentBackground(s)}<div class="component-content">${selected===s.id&&interactive?'<span class="selected-tag">已选中</span>':''}${s.showTitle===false?'':`<div class="section-title">${esc(s.title)}</div>`}${componentExample(s)}</div>${interactive?resizeHandles(s.id):''}</div>`).join('')}</div>${getReportHeading(t).position==='bottom'?renderReportHeading(t,interactive):''}<div class="report-foot">Eaas · 报表模板 &nbsp; | &nbsp; ${reportBindingLabel(t)}${reportSupplyLabel(t)}</div></div>`;}
@@ -206,8 +212,28 @@ function loadDemo(id){
 }
 function history(){modal('模板版本历史',state.versions.length?state.versions.slice().reverse().map(v=>`<div class="version-row"><div><b>v${v.version} ${v.version===state.version?'· 当前版本':''}</b><small>${esc(v.summary)} · ${v.time}</small></div>${btn('恢复为新版本','restore','rotate-ccw',false,`data-version="${v.version}" ${state.confirmed||!v.template?'disabled':''}`)}</div>`).join(''):'尚未生成模板版本。');}
 async function send(text){return sendReportAssistant(text);}
-function confirmTemplate(){if(!state.template)return;modal('确认模板预览',`<p>确认当前模板后，将锁定此版本并结束本次设计会话。</p><div class="kv"><span>模板名称</span><b>${esc(state.template.title)}</b></div><div class="kv"><span>确认版本</span><b>v${state.version}</b></div><div class="kv"><span>章节数量</span><b>${state.template.sections.length}</b></div><div class="notice" style="margin-top:15px">模板尚未绑定数据。确认仅完成模板预览阶段。</div>`,btn('继续修改','close')+btn('确认并锁定','lock','check',true));}
-document.addEventListener('click',e=>{if(e.target.closest('[data-resize]')){e.preventDefault();return;}let n=e.target.closest('[data-nav],[data-action],[data-select]');if(!n||n.disabled)return;if(!n.closest('#overlay'))priorFocus=n;if(n.dataset.nav){navigate(n.dataset.nav);return;}if(n.dataset.select){if(document.body.classList.contains('canvas-full'))return;const fromList=!!n.closest('.component-list');selectReportComponent(n.dataset.select);if(fromList){document.querySelector(`.component-list [data-select="${CSS.escape(selected)}"]`)?.focus({preventScroll:true});document.querySelector(`.preview-host [data-select="${CSS.escape(selected)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});}return;}let a=n.dataset.action;if(a==='close'){close();return;}if(['policy','design','runs','catalog','metrics','release','overview','result','run-detail'].includes(a)){navigate(a);return;}switch(a){case'data-editor':openDataEditor();break;case'data-editor-save':saveDataEditor();break;case'data-entry-add':editDataEntry('add',n);break;case'data-entry-delete':editDataEntry('delete',n);break;case'data-entry-up':editDataEntry('up',n);break;case'data-entry-down':editDataEntry('down',n);break;case'data-row-add':editDataRows('add',n);break;case'data-row-delete':editDataRows('delete',n);break;case'data-row-next':editDataRows('next',n);break;case'data-row-prev':editDataRows('prev',n);break;case'data-tab':if(dataEditorDraft){dataEditorDraft.tab=n.dataset.dataTab;renderDataEditorList();}break;case'text-editor':openTextEditor();break;case'text-editor-save':saveTextEditor();break;case'text-block-add':editTextBlock('add',n);break;case'text-block-delete':editTextBlock('delete',n);break;case'text-block-up':editTextBlock('up',n);break;case'text-block-down':editTextBlock('down',n);break;case'component-code':openComponentCodeEditor();break;case'component-code-format':formatComponentCode();break;case'component-code-save':saveComponentCode();break;case'component-add':openCellComponent(Number(n.dataset.x),Number(n.dataset.y));break;case'component-create':$('#new-component-form')?.requestSubmit();break;case'new':if(state.template)modal('创建空白模板','当前草稿将由新的空白会话替代。可先保存模板文件保留当前版本。',btn('取消','close')+btn('创建空白模板','new-confirm','plus',true));else beginNew();break;case'new-confirm':close();beginNew();break;case'grid-open':openGrid();break;case'grid-apply':applyGrid();break;case'demo':loadDemo(n.dataset.id);break;case'save-design-yes':{const id=n.dataset.id;close();loadDemo(id);}break;case'save-design-no':close();navigate('policy');break;case'design-details':{const record=state.policies.find(p=>p.id===state.activeReportId);if(record){save();setCanvasFullscreen(false);openPolicyEditor(record);}else toast('报表不存在，请返回列表');}break;case'generate':generateReportExample();break;case'prompt':send(n.dataset.prompt);break;case'save':save();download();break;case'history':history();break;case'restore':{let v=state.versions.find(v=>v.version===Number(n.dataset.version));if(v&&v.template){commit(v.template,'恢复历史版本 v'+v.version);message('已恢复 v'+v.version+' 的内容，生成新的 v'+state.version+'。','版本恢复');close();render();toast('历史内容已恢复为新版本');}else toast('该版本的本地快照不可用，暂不支持恢复');}break;case'undo':{let prev=state.versions[state.versions.length-2];if(prev&&prev.template){commit(prev.template,'撤销最近修改');render();}}break;case'confirm':confirmTemplate();break;case'lock':state.confirmed=true;message('模板预览已确认，当前版本 v'+state.version+' 已锁定。数据绑定在后续阶段处理。','模板设计阶段完成');save();close();render();break;case'reopen':state.confirmed=false;message('已基于确认版本开启新的编辑草稿。','恢复模板设计');save();render();break;case'fullscreen':setCanvasFullscreen(!document.body.classList.contains('canvas-full'));break;case'color':if(state.template&&!state.confirmed){let t=clone(state.template);t.accent=n.dataset.color;commit(t,'调整报表主题颜色');render();}break;case'add':{if(!state.template){toast('请先描述报表需求生成模板');break;}let t=clone(state.template),id='custom-'+Date.now();t.sections.push({id,title:({metrics:'指标概览',line:'趋势分析',bar:'分类对比',table:'数据明细',text:'补充说明'})[n.dataset.type],type:n.dataset.type});commit(t,'新增展示组件');selected=id;render();}break;case'remove':{if(state.confirmed||busy)break;const c=state.template?.sections.find(x=>x.id===(n.dataset.id||selected));if(c)modal('删除报表组件',`<p>确定删除组件“${esc(c.title)}”吗？</p><p class="sub" style="margin-top:10px">删除后将从画布和组件列表移除，可通过版本历史恢复。</p>`,btn('取消','close')+btn('确认删除','delete-component','trash-2',true,`data-id="${esc(c.id)}"`));}break;case'delete-component':{if(state.confirmed||busy)break;const id=n.dataset.id;if(!state.template?.sections.some(c=>c.id===id)){close();break;}const t=clone(state.template);t.sections=t.sections.filter(c=>c.id!==id);commit(t,'删除报表组件');if(selected===id)selected='';close();render();toast('组件已删除');}break;case'step':{let target=Number(n.dataset.step);modal('返回“'+STEPS[target]+'”步骤',`将当前设计位置切换为“${STEPS[target]}”。当前预览保留，你可以继续输入修改要求。`,btn('取消','close')+btn('返回该步骤','step-go','arrow-left',true,`data-step="${target}"`));}break;case'step-go':step=Number(n.dataset.step);close();message('已返回“'+STEPS[step]+'”步骤。请告诉我你希望调整的内容。','设计步骤已切换');render();break;case'flow':modal('模板设计作业流',`<div class="path-steps"><span>空白模板</span><span>用户输入</span><span>意图识别</span><span>生成模板</span><span>预览反馈</span></div><p>普通聊天：回复后返回当前等待位置，版本不变。</p><p>设计反馈：继续下一步骤 / 当前调整 / 历史回退 / 确认结束。</p><p style="margin-top:15px" class="sub">当前：${busy?'处理输入':state.confirmed?'STAGE_COMPLETED':'WAITING_FEEDBACK'}<br>版本：v${state.version} · 步骤：${STEPS[step]}</p>`);break;case'reset-demo':modal('重置模板演示','将清除当前模板、版本和对话，重新从空白模板开始。',btn('取消','close')+btn('重置','reset-confirm','rotate-ccw',true));break;case'reset-confirm':close();beginNew();break;case'create-policy':openPolicyEditor();break;case'edit-policy':openPolicyEditor(state.policies.find(x=>x.id===n.dataset.id));break;case'form-cancel':policyDraft=null;policyDraftRoute=null;navigate('policy');break;case'form-save':break;case'toggle-policy':{let p=state.policies.find(x=>x.id===n.dataset.id);modal('策略状态示意',`“${esc(p.name)}”当前为${p.status}。该页面只演示管理交互，不注册真实调度任务。`,btn('取消','close')+btn(p.status==='启用'?'停用':'启用','toggle-confirm','check',true,`data-id="${p.id}"`));}break;case'toggle-confirm':{let p=state.policies.find(x=>x.id===n.dataset.id);p.status=p.status==='启用'?'停用':'启用';save();close();render();}break;case'reset':filter='';statusFilter='';render();break;case'query':break;case'release-detail':modal('发布组合 · R-008','<div class="kv"><span>报表名称</span><b>机房能耗日报</b></div><div class="kv"><span>策略 / 定义</span><b>v3 / v5</b></div><div class="kv"><span>上一发布</span><b>R-007 · v2 / v4</b></div><p class="notice">变更示意：新增异常列表，调整趋势图。此页面不执行实际发布。</p>');break;case'metric-detail':modal('指标口径示意','<div class="kv"><span>名称</span><b>单位运行耗电量</b></div><div class="kv"><span>表达式</span><b>total_energy / runtime_hours</b></div><div class="kv"><span>零值处理</span><b>运行时长为0时返回null</b></div><div class="notice">模板设计阶段不执行计算或指标绑定。</div>');break;case'run-params':modal('手动运行参数示意','<label class="field"><span>发布版本</span><select><option>R-008 · 机房能耗日报</option></select></label><label class="field" style="margin-top:15px"><span>时间窗口</span><select><option>最近7天</option><option>前一自然日</option></select></label><p class="sub" style="margin-top:15px">此处仅预览参数，不创建实际执行任务。</p>');break;}});
+function confirmTemplate(){
+ if(!state.template)return;
+ modal('确认模板预览',`<p>确认当前模板后，将锁定此版本并结束本次设计会话。</p><div class="kv"><span>模板名称</span><b>${esc(state.template.title)}</b></div><div class="kv"><span>确认版本</span><b>v${state.version}</b></div><div class="kv"><span>章节数量</span><b>${state.template.sections.length}</b></div><div class="notice" style="margin-top:15px">模板尚未绑定数据。确认仅完成模板预览阶段。</div>`,btn('继续修改','close')+btn('确认并锁定','lock','check',true));
+ confirmDialogCtx={reportId:state.activeReportId,seenTemplate:clone(state.template),page,modalEpoch};
+}
+function normalizedTemplateContent(template){
+ const snapshot={template:template==null?null:clone(template)};
+ normalizeComponentConfigs(snapshot);
+ // 对象键顺序与内容无关，数组顺序保留布局和组件关系。
+ return JSON.stringify(snapshot.template,(_key,value)=>{
+  if(!value||typeof value!=='object'||Array.isArray(value))return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]]));
+ });
+}
+document.addEventListener('click',e=>{if(e.target.closest('[data-resize]')){e.preventDefault();return;}let n=e.target.closest('[data-nav],[data-action],[data-select]');if(!n||n.disabled)return;if(!n.closest('#overlay'))priorFocus=n;if(n.dataset.nav){navigate(n.dataset.nav);return;}if(n.dataset.select){if(document.body.classList.contains('canvas-full'))return;const fromList=!!n.closest('.component-list');selectReportComponent(n.dataset.select);if(fromList){document.querySelector(`.component-list [data-select="${CSS.escape(selected)}"]`)?.focus({preventScroll:true});document.querySelector(`.preview-host [data-select="${CSS.escape(selected)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});}return;}let a=n.dataset.action;if(a==='close'){close();return;}if(['policy','design','runs','catalog','metrics','release','overview','result','run-detail'].includes(a)){navigate(a);return;}switch(a){case'data-editor':openDataEditor();break;case'data-editor-save':saveDataEditor();break;case'data-entry-add':editDataEntry('add',n);break;case'data-entry-delete':editDataEntry('delete',n);break;case'data-entry-up':editDataEntry('up',n);break;case'data-entry-down':editDataEntry('down',n);break;case'data-row-add':editDataRows('add',n);break;case'data-row-delete':editDataRows('delete',n);break;case'data-row-next':editDataRows('next',n);break;case'data-row-prev':editDataRows('prev',n);break;case'data-tab':if(dataEditorDraft){dataEditorDraft.tab=n.dataset.dataTab;renderDataEditorList();}break;case'text-editor':openTextEditor();break;case'text-editor-save':saveTextEditor();break;case'text-block-add':editTextBlock('add',n);break;case'text-block-delete':editTextBlock('delete',n);break;case'text-block-up':editTextBlock('up',n);break;case'text-block-down':editTextBlock('down',n);break;case'component-code':openComponentCodeEditor();break;case'component-code-format':formatComponentCode();break;case'component-code-save':saveComponentCode();break;case'component-add':openCellComponent(Number(n.dataset.x),Number(n.dataset.y));break;case'component-create':$('#new-component-form')?.requestSubmit();break;case'new':if(state.template)modal('创建空白模板','当前草稿将由新的空白会话替代。可先保存模板文件保留当前版本。',btn('取消','close')+btn('创建空白模板','new-confirm','plus',true));else beginNew();break;case'new-confirm':close();beginNew();break;case'grid-open':openGrid();break;case'grid-apply':applyGrid();break;case'demo':loadDemo(n.dataset.id);break;case'save-design-yes':{const id=n.dataset.id;close();loadDemo(id);}break;case'save-design-no':close();navigate('policy');break;case'design-details':{const record=state.policies.find(p=>p.id===state.activeReportId);if(record){save();setCanvasFullscreen(false);openPolicyEditor(record);}else toast('报表不存在，请返回列表');}break;case'generate':generateReportExample();break;case'prompt':send(n.dataset.prompt);break;case'save':save();download();break;case'history':history();break;case'restore':{let v=state.versions.find(v=>v.version===Number(n.dataset.version));if(v&&v.template){commit(v.template,'恢复历史版本 v'+v.version);message('已恢复 v'+v.version+' 的内容，生成新的 v'+state.version+'。','版本恢复');close();render();toast('历史内容已恢复为新版本');}else toast('该版本的本地快照不可用，暂不支持恢复');}break;case'undo':{let prev=state.versions[state.versions.length-2];if(prev&&prev.template){commit(prev.template,'撤销最近修改');render();}}break;case'confirm':confirmTemplate();break;case'lock':state.confirmed=true;message('模板预览已确认，当前版本 v'+state.version+' 已锁定。数据绑定在后续阶段处理。','模板设计阶段完成');save();close();render();break;case'reopen':state.confirmed=false;message('已基于确认版本开启新的编辑草稿。','恢复模板设计');save();render();break;case'fullscreen':setCanvasFullscreen(!document.body.classList.contains('canvas-full'));break;case'color':if(state.template&&!state.confirmed){let t=clone(state.template);t.accent=n.dataset.color;commit(t,'调整报表主题颜色');render();}break;case'add':{if(!state.template){toast('请先描述报表需求生成模板');break;}let t=clone(state.template),id='custom-'+Date.now();t.sections.push({id,title:({metrics:'指标概览',line:'趋势分析',bar:'分类对比',table:'数据明细',text:'补充说明'})[n.dataset.type],type:n.dataset.type});commit(t,'新增展示组件');selected=id;render();}break;case'remove':{if(state.confirmed||busy)break;const c=state.template?.sections.find(x=>x.id===(n.dataset.id||selected));if(c)modal('删除报表组件',`<p>确定删除组件“${esc(c.title)}”吗？</p><p class="sub" style="margin-top:10px">删除后将从画布和组件列表移除，可通过版本历史恢复。</p>`,btn('取消','close')+btn('确认删除','delete-component','trash-2',true,`data-id="${esc(c.id)}"`));}break;case'delete-component':{if(state.confirmed||busy)break;const id=n.dataset.id;if(!state.template?.sections.some(c=>c.id===id)){close();break;}const t=clone(state.template);t.sections=t.sections.filter(c=>c.id!==id);commit(t,'删除报表组件');if(selected===id)selected='';close();render();toast('组件已删除');}break;case'step':{let target=Number(n.dataset.step);modal('返回“'+STEPS[target]+'”步骤',`将当前设计位置切换为“${STEPS[target]}”。当前预览保留，你可以继续输入修改要求。`,btn('取消','close')+btn('返回该步骤','step-go','arrow-left',true,`data-step="${target}"`));}break;case'step-go':step=Number(n.dataset.step);close();message('已返回“'+STEPS[step]+'”步骤。请告诉我你希望调整的内容。','设计步骤已切换');render();break;case'flow':modal('模板设计作业流',`<div class="path-steps"><span>空白模板</span><span>用户输入</span><span>意图识别</span><span>生成模板</span><span>预览反馈</span></div><p>普通聊天：回复后返回当前等待位置，版本不变。</p><p>设计反馈：继续下一步骤 / 当前调整 / 历史回退 / 确认结束。</p><p style="margin-top:15px" class="sub">当前：${busy?'处理输入':state.confirmed?'STAGE_COMPLETED':'WAITING_FEEDBACK'}<br>版本：v${state.version} · 步骤：${STEPS[step]}</p>`);break;case'reset-demo':modal('重置模板演示','将清除当前模板、版本和对话，重新从空白模板开始。',btn('取消','close')+btn('重置','reset-confirm','rotate-ccw',true));break;case'reset-confirm':close();beginNew();break;case'create-policy':openPolicyEditor();break;case'edit-policy':openPolicyEditor(state.policies.find(x=>x.id===n.dataset.id));break;case'form-cancel':policyDraft=null;policyDraftRoute=null;navigate('policy');break;case'form-save':break;case'toggle-policy':{let p=state.policies.find(x=>x.id===n.dataset.id);modal('策略状态示意',`“${esc(p.name)}”当前为${p.status}。该页面只演示管理交互，不注册真实调度任务。`,btn('取消','close')+btn(p.status==='启用'?'停用':'启用','toggle-confirm','check',true,`data-id="${p.id}"`));}break;case'toggle-confirm':{let p=state.policies.find(x=>x.id===n.dataset.id);p.status=p.status==='启用'?'停用':'启用';save();close();render();}break;case'reset':filter='';statusFilter='';render();break;case'query':break;case'release-detail':modal('发布组合 · R-008','<div class="kv"><span>报表名称</span><b>机房能耗日报</b></div><div class="kv"><span>策略 / 定义</span><b>v3 / v5</b></div><div class="kv"><span>上一发布</span><b>R-007 · v2 / v4</b></div><p class="notice">变更示意：新增异常列表，调整趋势图。此页面不执行实际发布。</p>');break;case'metric-detail':modal('指标口径示意','<div class="kv"><span>名称</span><b>单位运行耗电量</b></div><div class="kv"><span>表达式</span><b>total_energy / runtime_hours</b></div><div class="kv"><span>零值处理</span><b>运行时长为0时返回null</b></div><div class="notice">模板设计阶段不执行计算或指标绑定。</div>');break;case'cleanup-confirm':{const p=pendingCleanupSave;pendingCleanupSave=null;if(!p||!p.reportId){close();break;}
+ enqueueReportSave(p.reportId,p.template,p.baseVersion,p.summary,
+  {confirmed:true,actor:'tester',baseRevision:p.plan.baseRevision,candidateHash:p.plan.candidateHash})
+  .then(()=>{close();toast('已按确认清单清理绑定并保存');})
+  .catch(err=>{toast('清理保存失败：'+err.message);});
+ break;}
+case'cleanup-cancel':{pendingCleanupSave=null;close();toast('已保留编辑现场，绑定未清理');break;}
+case'run-params':modal('手动运行参数示意','<label class="field"><span>发布版本</span><select><option>R-008 · 机房能耗日报</option></select></label><label class="field" style="margin-top:15px"><span>时间窗口</span><select><option>最近7天</option><option>前一自然日</option></select></label><p class="sub" style="margin-top:15px">此处仅预览参数，不创建实际执行任务。</p>');break;}});
 function collectForm(){const f=$('#policy-form');if(f&&policyDraft)Object.assign(policyDraft,Object.fromEntries(new FormData(f)));}
 function persistPolicy(){
  collectForm();
@@ -228,28 +254,324 @@ window.addEventListener('hashchange',()=>{let next=location.hash.slice(1);if(nex
 // 同一报表按顺序提交服务端基线；发送/预览/应用前 await 等待待保存项。
 // 保存回包只更新其原报表；基线冲突时停止该报表后续保存（R1.8）。
 const pendingReportSaves=new Map();
-function enqueueReportSave(reportId,template,baseVersion,summary){
+// A5（20261217）：绑定清理确认上下文——服务端 422 清单 → 用户确认 → 精确计划重发。
+let pendingCleanupSave=null;
+const inFlightStateOps=new Map();   // W20：确认/解锁在途守卫（报表+动作），防双击与重复请求
+let confirmDialogCtx=null;   // 三次复审 §3.1：确认弹窗上下文（用户看到的内容身份）   // W20：确认/解锁在途守卫（报表+动作），防双击与重复请求
+// Server-backed actions must await authority instead of using the legacy optimistic switch.
+document.addEventListener('click',async e=>{
+ const n=e.target.closest('[data-action]');
+ if(!n||n.disabled)return;
+ const action=n.dataset.action;
+ const cleanupAction=action==='cleanup-confirm'||action==='cleanup-cancel'||action==='cleanup-reopen-latest';
+ const reportId=cleanupAction?(pendingCleanupSave?.reportId||n.dataset.report):state.activeReportId;
+ if(!['cleanup-confirm','cleanup-cancel','cleanup-reopen-latest','restore','undo','save','lock','reopen'].includes(action)
+    ||!reportId||!state.serverReportIds?.has(reportId))return;
+ e.preventDefault();e.stopImmediatePropagation();
+ if(cleanupAction&&pendingCleanupSave&&!pendingCleanupSave.stillOwns())return;
+ if(action==='cleanup-cancel'){
+  pendingCleanupSave=null;close();toast('已保留编辑现场，绑定未清理');return;
+ }
+ const p=cleanupAction?pendingCleanupSave:null;
+ const actEpoch=sessionEpoch,actModal=modalEpoch,actPage=page;
+ const pageOwns=()=>sessionEpoch===actEpoch&&state.activeReportId===reportId&&page===actPage;
+ const ownsAction=()=>pageOwns()&&modalEpoch===actModal;
+ if(action==='cleanup-confirm'&&!p)return;
+ if(action==='cleanup-confirm'&&p.inFlight)return;
+ n.disabled=true;
+ try{
+  if(action==='cleanup-reopen-latest'){
+   // 第2关：内容修订已变化——载入最新版本让用户重新编辑（不自动合并、不换基线强写旧候选）。
+   const target=n.dataset.report;
+   const clickEpoch=sessionEpoch; // 第3关：等待期间页面切换则只收尾，不抢页面
+   close();
+   const fresh=await fetchReportState(target,{timeoutMs:5000});
+   if(sessionEpoch!==clickEpoch)return;
+   if(state.activeReportId===target){applyServerReportState(fresh);render();}
+   else await openServerReport(target);
+   toast('已载入最新版本 v'+fresh.version+'；请重新编辑并生成新的清理计划');
+  }else if(action==='cleanup-confirm'){
+   p.inFlight=true;
+   await enqueueReportSave(p.reportId,p.template,p.baseVersion,p.summary,
+    p.plan?{confirmed:true,actor:p.plan.actor,baseRevision:p.plan.baseRevision,
+     rowVersion:p.plan.rowVersion,candidateHash:p.plan.candidateHash,planId:p.plan.planId}:null,
+    {...p.options,stillOwns:p.stillOwns,fixedBaseline:true});
+   if(p.stillOwns()){
+    pendingCleanupSave=null;close();toast('已按确认清单清理绑定并保存');
+   }
+  }else if(action==='restore'||action==='undo'){
+   const source=action==='restore'?Number(n.dataset.version):state.versions[state.versions.length-2]?.version;
+   if(!source)throw new Error('没有可恢复的历史版本');
+   const baseline=state.version;
+   const history=await fetchReportVersion(reportId,source);
+   if(!ownsAction())return;
+   await enqueueReportSave(reportId,history.template,baseline,'恢复历史版本 v'+source,null,
+    {restoreOfVersion:source,stillOwns:ownsAction,cleanupOwner:pageOwns,afterSuccess:server=>{
+     close();message('已恢复 v'+source+' 的内容，生成 v'+server.version+'。','版本恢复');save();render();
+    }});
+  }else if(action==='lock'||action==='reopen'){
+   // W20 复审补修（20261220）+ 三次复审（§3）：服务端报表确认锁定/另开草稿走
+   // POST /smartReport/design/confirm|reopen。三次复审新增：弹窗上下文绑定
+   // 用户看到的内容身份（另一端换内容即停）；已达目标读回同步；不确定类
+   // （5xx/超时/解析失败/断网 TypeError）先读回，重试恰一次且须读回证明同
+   // 基线；403/409/业务失败不重发；行版本禁 null/空串当 0；成功后用既有
+   // applyServerReportState 同步模板/历史/队列/供数。纯本地报表不进本分支。
+   const wantConfirmed=action==='lock';
+   const opKey=reportId+':'+action;
+   if(inFlightStateOps.get(opKey))return;   // 在途：同步阻止重复提交
+   const dialog=wantConfirmed?confirmDialogCtx:null;
+   const dialogHere=dialog&&dialog.reportId===reportId&&dialog.page===page&&dialog.modalEpoch===modalEpoch;
+   const seenContent=normalizedTemplateContent(dialogHere?dialog.seenTemplate:state.template);
+   inFlightStateOps.set(opKey,true);
+   n.disabled=true;   // 同步禁用冲突操作：防双击/重复请求
+   const stEpoch=sessionEpoch,stModal=modalEpoch,stPage=page;
+   const stillHere=()=>sessionEpoch===stEpoch&&state.activeReportId===reportId&&page===stPage&&modalEpoch===stModal;
+   try{
+    // 与该报表保存队列串行：存在未完成保存/待清理确认/冲突时停止
+    const pendingSave=await awaitPendingReportSave(reportId);
+    if(pendingSave&&!pendingSave.ok)throw {code:'SAVE_PENDING',message:'存在未完成的保存或冲突，请先处理后'+(wantConfirmed?'再确认锁定':'再另开草稿')};
+    if(!stillHere())return;
+    // rowVersion 必须来自同一报表的权威读取（不能用 version/乐观值/常量/自行加一）
+    const fresh=await fetchReportState(reportId,{timeoutMs:5000});
+    if(!stillHere())return;
+    if(!fresh||fresh.reportId!==reportId)throw {code:'STATE_MISMATCH',message:'读取到的不是当前报表，请刷新核对'};
+    const freshContent=normalizedTemplateContent(fresh.template);
+    if(Boolean(fresh.confirmed)!==wantConfirmed){
+     // 三次复审 §3.1：内容身份核对——锁定须为弹窗展示的那份；另开草稿须与
+     // 当前现场一致。内容相同的版本推进不算他人修改，可继续。
+     if(wantConfirmed&&freshContent!==seenContent){
+      throw {code:'DIALOG_STALE',message:'弹窗中的版本已更新（后台已是 v'+(Number(fresh.version)||'?')+'，内容不同），请核对新内容后重新确认'};
+     }
+     if(!wantConfirmed&&freshContent!==seenContent){
+      throw {code:'SCENE_CHANGED',message:'后台内容与当前现场不一致，请核对后再另开草稿'};
+     }
+    }else{
+     // 已达目标状态：读回同步（§3.2），不发 POST
+     applyServerReportState(fresh);
+     if(stillHere()){render();toast(wantConfirmed?'当前已是确认锁定状态（已同步后台）':'当前已是可编辑草稿（已同步后台）');}
+     return;
+    }
+    const expectedRowVersion=Number(fresh.rowVersion);
+    if(!Number.isInteger(expectedRowVersion)||expectedRowVersion<1)throw {code:'ROW_VERSION_MISSING',message:'后台未返回有效行版本，请刷新后重试'};
+    const requestId=crypto.randomUUID();   // 动作唯一；同一次不确定重试复用原 ID 与载荷
+    const send=()=>wantConfirmed?confirmReportDraft(reportId,expectedRowVersion,requestId):reopenReportDraft(reportId,expectedRowVersion,requestId);
+    const uncertain=(e)=>!!e&&(e instanceof TypeError||e.name==='TypeError'
+      ||e.code==='REQUEST_TIMEOUT'||e.code==='RESPONSE_INVALID'
+      ||Number(e.status)>=500);
+    const okFromReadback=(chk)=>({code:200,success:true,message:wantConfirmed?'已确认（读回核对）':'已解锁（读回核对）',
+      data:{reportId,state:wantConfirmed?'CONFIRMED':'EDITABLE',rowVersion:Number(chk.rowVersion)}});
+    let resp;
+    try{
+     resp=await send();
+    }catch(err){
+     if(!uncertain(err))throw err;   // 403/409/业务失败：不自动重发
+     // 写入结果不确定：先按原报表权威读回核对，不当作写入失败直接回滚/盲发
+     let check=null;
+     try{check=await fetchReportState(reportId,{timeoutMs:5000});}catch{check=null;}
+     if(!stillHere())return;
+     if(check&&check.reportId===reportId&&Boolean(check.confirmed)===wantConfirmed){
+      resp=okFromReadback(check);   // 已提交落库：同步
+     }else if(check&&check.reportId===reportId&&Boolean(check.confirmed)===Boolean(fresh.confirmed)
+        &&Number(check.rowVersion)===expectedRowVersion&&normalizedTemplateContent(check.template)===freshContent){
+      // 读回明确证明仍在同一未提交基线：复用同一 requestId 与完全相同载荷重试一次
+      try{
+       resp=await send();
+      }catch(err2){
+       if(!uncertain(err2))throw err2;
+       let final=null;
+       try{final=await fetchReportState(reportId,{timeoutMs:5000});}catch{final=null;}
+       if(!stillHere())return;
+       if(final&&final.reportId===reportId&&Boolean(final.confirmed)===wantConfirmed){
+        resp=okFromReadback(final);   // 第二次仍不确定：只核对结果
+       }else{
+        throw {code:'VERIFY_PENDING',message:'结果待核对：无法确认后台状态，请刷新核对后再试'};
+       }
+      }
+     }else{
+      // 读回失败、归属错误或版本漂移：提示结果待核对并停止（不重试）
+      throw {code:'VERIFY_PENDING',message:'结果待核对：无法确认后台状态，请刷新核对后再试'};
+     }
+    }
+    if(!stillHere())return;   // 迟到回包不得覆盖新现场
+    // 成功响应校验：success、code、ID、目标状态和有效行版本（禁 null/空串当 0）
+    if(!resp||resp.success!==true||resp.code!==200||!resp.data||resp.data.reportId!==reportId){
+     throw {code:'STATE_FAILED',message:(resp&&resp.message)||'后台未确认本次状态变更'};
+    }
+    if(resp.data.state!==(wantConfirmed?'CONFIRMED':'EDITABLE'))throw {code:'STATE_INVALID',message:'状态回包缺少目标锁态'};
+    const receiptRowVersion=Number(resp.data.rowVersion);
+    if(resp.data.rowVersion===null||resp.data.rowVersion===''||!Number.isInteger(receiptRowVersion)||receiptRowVersion<1){
+     throw {code:'ROW_VERSION_INVALID',message:'状态回包行版本无效，请刷新核对'};
+    }
+    // POST 成功后权威 GET：核对归属、内容版、锁态与回执行版本，再同步
+    const after=await fetchReportState(reportId,{timeoutMs:5000});
+    if(!stillHere())return;
+    if(!after||after.reportId!==reportId||Boolean(after.confirmed)!==wantConfirmed){
+     throw {code:'STATE_VERIFY_FAILED',message:'锁定状态与后台不一致，请刷新核对'};
+    }
+    if(normalizedTemplateContent(after.template)!==freshContent){
+     throw {code:'STATE_VERIFY_FAILED',message:'后台内容版本与本次操作不一致，请刷新核对'};
+    }
+    if(Number(after.rowVersion)!==receiptRowVersion){
+     throw {code:'STATE_VERIFY_FAILED',message:'行版本与回执不一致，请刷新核对'};
+    }
+    applyServerReportState(after);   // 既有同步机制：模板/历史/保存队列/供数一致
+    if(wantConfirmed)message('模板预览已确认，当前版本 v'+state.version+' 已锁定。数据绑定在后续阶段处理。','模板设计阶段完成');
+    else message('已基于确认版本开启新的编辑草稿。','恢复模板设计');
+    save();close();render();
+   }catch(err){
+    // 403/409/业务失败/网络异常/错报表/待核对：不假成功、不盲重发、保留编辑现场
+    if(stillHere())toast('操作失败：'+((err&&err.message)||err)+'；编辑现场已保留');
+   }finally{
+    inFlightStateOps.delete(opKey);
+    n.disabled=false;   // 所有退出路径恢复按钮状态
+   }
+  }else{
+   save();
+   await enqueueReportSave(reportId,clone(state.template),state.version,'页面保存');
+   if(ownsAction())toast('已保存到后台');
+  }
+ }catch(err){
+  if(p&&p.stillOwns()&&['REPORT_REVISION_CONFLICT','VERSION_CONFLICT','REPORT_STATE_CONFLICT','BINDING_CLEANUP_STALE'].includes(err.code)){
+   // 第2关（20261217 四项复审）：冲突先有界只读核对。基线/候选/计划在动作
+   // 发起时固化，绝不静默换成 fresh 版本号——旧候选禁止配新基线提交。
+   try{
+    const fresh=await fetchReportState(p.reportId,{timeoutMs:5000});
+    // 第3关：核对完成后再验归属——已不归属时只收尾原请求，不改当前页 UI。
+    if(!p.stillOwns())throw err;
+    if(fresh.version===p.baseVersion&&!fresh.confirmed){
+     // 内容修订未变、只推进了 rowVersion：旧计划作废，须显式重新取计划（禁止自动确认）。
+     p.plan=null;n.textContent='重新获取清理计划';
+     $('#modal-body').innerHTML='<p class="binding-note">清理计划已过期（行版本已推进，内容修订未变）。请重新获取清理计划，查看最新影响清单后再确认。</p>';
+     $('#modal-actions').innerHTML=btn('取消，保留现场','cleanup-cancel')+
+      '<button type="button" class="btn primary" data-action="cleanup-confirm">重新获取清理计划</button>';
+    }else{
+     // 内容修订已变化（或已锁定）：保留本地候选与输入，停止旧候选及其排队写入，
+     // 提示哪一版已变化，并提供「查看最新版本并重新编辑」入口。
+     const entry=pendingReportSaves.get(p.reportId);
+     if(entry)entry.blocked=true;
+     pendingCleanupSave=null;close();
+     modal('候选已过期',
+      `<p class="binding-note">本次操作基于 v${esc(String(p.baseVersion))}，但报表最新版本已是 v${esc(String(fresh.version))}${fresh.confirmed?'（已锁定）':'（已被保存新版本）'}。旧候选及排队写入已停止；请基于最新版本重新编辑并生成新的清理计划。</p>`,
+      `<button type="button" class="btn" data-action="cleanup-cancel" data-report="${esc(p.reportId)}">留在当前现场</button>`+
+      `<button type="button" class="btn primary" data-action="cleanup-reopen-latest" data-report="${esc(p.reportId)}">${ico('check')}查看最新版本并重新编辑</button>`);
+    }
+   }catch{/* 核对失败：保留原候选与现场，可显式重试。 */}
+  }
+  // 第3关：失败提示只出现在原页面/原代次；迟到失败不惊扰新现场。
+  if(err.code!=='BINDING_CLEANUP_REQUIRED'&&(p?p.stillOwns():ownsAction()))
+   toast('操作失败：'+err.message+'；编辑现场已保留，可重试');
+ }finally{
+  if(p)p.inFlight=false;
+  n.disabled=false;
+ }
+},true);
+function mergeSavedTemplate(sent,current,server){
+ const copy=value=>value===undefined?undefined:clone(value);
+ if(JSON.stringify(sent)===JSON.stringify(current))return copy(server);
+ if(JSON.stringify(sent)===JSON.stringify(server))return copy(current);
+ const key=item=>item&&typeof item==='object'?(item.id||
+  (item.slotId?JSON.stringify([item.slotId,item.slot,item.path]):null)):null;
+ if(Array.isArray(sent)&&Array.isArray(current)&&Array.isArray(server)
+    &&[...sent,...current,...server].every(item=>key(item)!=null)){
+  const old=new Map(sent.map(item=>[key(item),item])),remote=new Map(server.map(item=>[key(item),item]));
+  const out=[];
+  for(const item of current){const id=key(item);
+   if(!remote.has(id)&&old.has(id)&&JSON.stringify(item)===JSON.stringify(old.get(id)))continue;
+   out.push(old.has(id)&&remote.has(id)?mergeSavedTemplate(old.get(id),item,remote.get(id)):clone(item));
+  }
+  for(const item of server)if(!old.has(key(item))&&!current.some(local=>key(local)===key(item)))out.push(clone(item));
+  return out;
+ }
+ if(sent&&current&&server&&typeof sent==='object'&&typeof current==='object'&&typeof server==='object'
+    &&!Array.isArray(sent)&&!Array.isArray(current)&&!Array.isArray(server)){
+  const out={};
+  for(const name of new Set([...Object.keys(sent),...Object.keys(current),...Object.keys(server)])){
+   const value=mergeSavedTemplate(sent[name],current[name],server[name]);
+   if(value!==undefined)out[name]=value;
+  }
+  return out;
+ }
+ return current===undefined?undefined:clone(current);
+}
+function acceptReportSave(reportId,sent,server,entry,epoch,restore){
+ entry.serverVersion=server.version;
+ if(state.activeReportId!==reportId||sessionEpoch!==epoch)return;
+ state.template=restore?clone(server.template):mergeSavedTemplate(sent,state.template,server.template);
+ state.version=entry.pending>1?Math.max(state.version,server.version):server.version;
+ const row={version:server.version,template:clone(server.template),summary:'已保存',time:'服务端'};
+ state.versions=state.versions.filter(v=>v.version!==server.version&&v.version<=state.version);
+ state.versions.push(row);syncAgentSupplyFromReport(server);save();render();
+}
+function enqueueReportSave(reportId,template,baseVersion,summary,bindingCleanup,options={}){
  let entry=pendingReportSaves.get(reportId);
- if(!entry){entry={chain:Promise.resolve(),blocked:false,lastError:null,pending:0};pendingReportSaves.set(reportId,entry);}
+ if(!entry){entry={chain:Promise.resolve(),blocked:false,lastError:null,pending:0,serverVersion:baseVersion};pendingReportSaves.set(reportId,entry);}
  if(entry.blocked){
   return Promise.reject({code:'SAVE_BLOCKED',message:'该报表存在未核对的保存冲突，请刷新核对后再继续'});
  }
+ const requestOptions={...options,requestId:options.requestId||crypto.randomUUID()};
+ const epoch=sessionEpoch;
+ const startPage=page;
+ // 第3关（20261217 四项复审）：发起时固化页面/报表/操作归属。默认归属=
+ // 同报表且同代次；发布列表等外部入口可用 options.stillOwns 提供自己的
+ // 有效性检查（目标可以不是 activeReportId，不强制跳设计页）。
+ const owns=options.stillOwns||(()=>state.activeReportId===reportId&&sessionEpoch===epoch&&page===startPage);
  entry.pending++;
+ let usedBaseline=null; // 本次请求实际使用的 CAS 基线（弹窗上下文据此固化）
  const run=entry.chain
-  .then(()=>saveReportDefinition(reportId,template,baseVersion,summary))
-  .then(server=>{
-   entry.pending--;entry.lastError=null;
+  .then(async()=>{
+   if((options.stillOwns||options.restoreOfVersion!=null)&&!owns())throw {code:'SAVE_CONTEXT_GONE',message:'操作现场已关闭'};
+   if(entry.blocked)throw {code:'SAVE_BLOCKED',message:'请刷新核对保存冲突，编辑现场已保留'};
+   // 第2关：清理重提与显式恢复的基线在动作发起时固化，不因排队/回包/刷新静默改变；
+   // 普通同报表连续编辑仍用队列最近观察到的服务端版本。
+   usedBaseline=(bindingCleanup||requestOptions.fixedBaseline||requestOptions.restoreOfVersion!=null)?baseVersion:entry.serverVersion;
+   try{return await saveReportDefinition(reportId,template,usedBaseline,summary,bindingCleanup,requestOptions);}
+   catch(err){
+    if(!err.status||err.status>=500){
+     try{return await fetchDefinitionReceipt(reportId,requestOptions.requestId,requestOptions.restoreOfVersion);}
+     catch{/* An uncertain write is never automatically submitted twice. */}
+    }
+    throw err;
+   }
+  })
+  .then(async server=>{
    if(server.reportId!==reportId)throw {code:'SAVE_MISMATCH',message:'保存回包与原报表不一致'};
-   if(state.activeReportId===reportId&&server.version!==state.version){applyServerReportState(server);render();}
+   entry.lastError=null;
+   entry.serverVersion=server.version;
+   if(owns()){
+    acceptReportSave(reportId,template,server,entry,epoch,requestOptions.restoreOfVersion!=null);
+    await requestOptions.afterSuccess?.(server,owns);
+   }
    return server;
   })
   .catch(err=>{
-   entry.pending--;entry.lastError=err;
+   if(err.code==='SAVE_CONTEXT_GONE')throw err;
+   entry.lastError=err;
    if(err.code==='VERSION_CONFLICT')entry.blocked=true;
+   // A5（20261217）：服务端清理清单 → 展示确认弹窗（确认重发/取消保留现场）。
+   // 第2关：弹窗上下文固化**本次请求实际使用的基线**（候选据以编辑的内容修订）
+   // ——commit() 乐观本地升版会让 baseVersion 参数带幻影版本，不能直接入上下文。
+   // 第3关：迟到 422 只有仍归属原页面/操作时才允许打开或替换弹窗。
+   if(err.code==='BINDING_CLEANUP_REQUIRED'&&owns())showBindingCleanupDialog(err,
+     {reportId,template,baseVersion:usedBaseline!=null?usedBaseline:baseVersion,
+      summary,options:requestOptions,epoch,cleanupOwner:options.cleanupOwner||owns});
    throw err;
-  });
+  }).finally(()=>{entry.pending--;});
  entry.chain=run.catch(()=>{});
  return run;
+}
+function showBindingCleanupDialog(err,context){
+ // A5：展示服务端清理清单；确认后按精确计划重发，取消保留编辑现场。
+ // 上下文（报表/草稿/说明）与计划一起保存——确认重发需要完整请求信息。
+ const plan=err.data&&err.data.cleanupPlan;
+ if(!plan)return toast('保存被拒绝：'+err.message);
+ // 第3关：epoch 用请求发起时的代次（context.epoch），不用弹窗展示时的当前代次——
+ // A → B → A 属于新代次，旧回包不得替换新现场。
+ const pending={...context,plan};
+ const rows=(plan.items||[]).map(i=>`<li><strong>${esc(i.ownerId)}</strong> · ${esc(i.slotId||'整组')}：${esc(i.kind)}${i.reason?` — ${esc(i.reason)}`:''}</li>`).join('');
+ modal('需要确认绑定清理',`<p class="binding-note">以下已保存的绑定因本次修改不再兼容，确认后将移除并保留修复记录（可从历史恢复）。</p><ul class="binding-error">${rows}</ul>`,btn('取消，保留现场','cleanup-cancel')+`<button type="button" class="btn primary" data-action="cleanup-confirm">${ico('check')}确认清理并保存</button>`);
+ const dialogEpoch=modalEpoch;
+ pending.stillOwns=()=>pendingCleanupSave===pending&&modalEpoch===dialogEpoch&&(context?.cleanupOwner?.()??true);
+ pendingCleanupSave=pending;
 }
 async function awaitPendingReportSave(reportId){
  const entry=pendingReportSaves.get(reportId);
@@ -394,6 +716,9 @@ function applyServerReportState(server){
  state.template=server.template;
  state.version=server.version;
  state.confirmed=!!server.confirmed;
+ const entry=pendingReportSaves.get(server.reportId);
+ if(entry){entry.serverVersion=server.version;entry.blocked=false;entry.lastError=null;}
+ else pendingReportSaves.set(server.reportId,{chain:Promise.resolve(),blocked:false,lastError:null,pending:0,serverVersion:server.version});
  state.versions=(server.versions||[]).map(v=>({version:v.version,summary:v.summary,time:(v.created_at||'').slice(11,19)||'服务端',template:v.version===server.version?clone(server.template):null}));
  if(!state.versions.some(v=>v.version===server.version))state.versions.push({version:server.version,template:clone(server.template),summary:'当前版本',time:'服务端'});
  syncAgentSupplyFromReport(server);

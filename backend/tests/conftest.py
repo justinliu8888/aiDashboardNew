@@ -62,6 +62,11 @@ def make_template() -> dict:
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     """每个用例独立的新版存储 + 固定时钟 + 可控替身。"""
+    # 夹具自足设置隔离环境（20261220 B4c）：单文件/单节点运行不再依赖
+    # 其他测试文件经 os.environ 泄漏的全局 REPORT_TEST_SUPPORT=1。
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")
+    get_settings.cache_clear()
     settings = get_settings()
     monkeypatch.setattr(settings, "session_db_path", tmp_path / "sessions.db")
     monkeypatch.setattr(settings, "agent_impl", "fake")
@@ -104,5 +109,5 @@ def current_definition(env):
 
 
 def waiting_proposal(env):
-    session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()))
+    session_id = env.store.get_or_create_session(env.report_id, "component", clock.iso(clock.now()), user="tester")
     return env.store.current_proposal(session_id, "component")

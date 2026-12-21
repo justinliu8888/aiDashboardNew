@@ -1,6 +1,13 @@
 'use strict';
 const REPORT_ASSISTANT_MODES={component:{name:'展示设计',prompt:'描述布局、图表、文字或样式调整…'},data:{name:'数据设计',prompt:'描述数据来源、对象、测点或统计口径…'}};
 let assistantScrollSaveTimer;
+// 页面运行时的同步/交互代次不写入持久缓存，避免历史快照带回旧所有权。
+const assistantRuntimeStates=new WeakMap();
+function assistantRuntime(session){
+ if(!assistantRuntimeStates.has(session))assistantRuntimeStates.set(session,{generation:0,syncSequence:0});
+ return assistantRuntimeStates.get(session);
+}
+function assistantSessionChanged(session){assistantRuntime(session).generation++;}
 function newAssistantSession(mode){return {id:crypto.randomUUID(),draft:'',scrollTop:0,pending:null,status:'idle',messages:mode==='data'?[{role:'agent',text:'请选择组件，再描述需要的数据、对象和统计范围。我会生成数据绑定草案，预览与校验后再应用。',meta:'数据设计 · 离线规则示例'}]:[]};}
 function ensureReportAssistant(snapshot=state){
  snapshot.assistant||={activeMode:'component',selectedId:''};
@@ -20,7 +27,11 @@ function restoreReportAssistant(){
 }
 function resetReportAssistant(){state.assistant={activeMode:'component',selectedId:'',component:newAssistantSession('component'),data:newAssistantSession('data')};inspectorActiveTab='component';}
 function cancelReportAssistantRequests(){
- const a=ensureReportAssistant();for(const mode of ['component','data'])if(a[mode].status==='processing'){a[mode].status='idle';assistantMessages(mode).push({role:'agent',text:'已切换报表，本次请求未应用。',meta:REPORT_ASSISTANT_MODES[mode].name+' · 请求已取消'});}
+ const a=ensureReportAssistant();for(const mode of ['component','data']){
+  assistantSessionChanged(a[mode]);
+  if(a[mode].status==='processing'){a[mode].status='idle';assistantMessages(mode).push({role:'agent',text:'已切换报表，本次请求未应用。',meta:REPORT_ASSISTANT_MODES[mode].name+' · 请求已取消'});}
+  a[mode].activeStream=null;
+ }
 }
 function activeAssistantMode(){return selected&&getDesignComponent()?inspectorActiveTab:'component';}
 function assistantMessages(mode){return mode==='component'?state.messages:ensureReportAssistant().data.messages;}
@@ -117,8 +128,9 @@ function handleStreamEvent(mode,session,envelope,event,ctx){
  if(ctx.traceId&&envelope.traceId&&envelope.traceId!==ctx.traceId)return;
  // 页面所有权（S6/S9）：切报表后旧 SSE 不得写入当前页面；
  // session 对象被更换（reset/恢复）时同样丢弃，写入只认当前有效 session。
- if(state.activeReportId!==ctx.reportId||sessionEpoch!==ctx.sessionEpoch)return;
+ if(!assistantCtxOwned(ctx))return;
  if(session!==ensureReportAssistant()[ctx.mode])return;
+ assistantSessionChanged(session);
  if(!ctx.traceId)ctx.traceId=envelope.traceId;
  if(event==='stage'){
   ctx.stages.push({stage:envelope.data.stage,status:envelope.data.status||'ok',
@@ -158,7 +170,8 @@ function handleStreamEvent(mode,session,envelope,event,ctx){
 // 核对 reportId + sessionEpoch（A→B→A 靠 sessionEpoch 区分，不能只比 reportId）。
 // 在每个 await 返回后及 catch/error 分支、写当前页面状态前调用。
 function assistantCtxOwned(ctx){
- return !!(ctx&&state.activeReportId===ctx.reportId&&sessionEpoch===ctx.sessionEpoch);
+ return !!(ctx&&state.activeReportId===ctx.reportId&&sessionEpoch===ctx.sessionEpoch
+  &&ensureReportAssistant()[ctx.mode]?.activeStream===ctx);
 }
 // 过期ctx只收尾自己的引用，不清新请求的activeStream/status
 function assistantReleaseStaleCtx(session,ctx){
@@ -177,6 +190,7 @@ async function reconcileAfterStreamLost(mode,session,ctx){
  }catch(err){
   // P03：await后（及错误分支）写页面前必须复核归属；过期只收尾自己
   if(!assistantCtxOwned(ctx)){assistantReleaseStaleCtx(session,ctx);return;}
+  assistantSessionChanged(session);
   session.status='idle';session.activeStream=null;
   session.lastFailed={text:ctx.text,mode:ctx.mode,targetId:ctx.targetId,
    error:'连接中断且状态核对失败：'+err.message,code:'',traceId:err.traceId||''};
@@ -187,6 +201,7 @@ async function reconcileAfterStreamLost(mode,session,ctx){
  }
  // P03：await fetchRequestByMessage 返回后复核归属（此前仅await前查一次）
  if(!assistantCtxOwned(ctx)){assistantReleaseStaleCtx(session,ctx);return;}
+ assistantSessionChanged(session);
  if(record.status==='COMPLETED'||record.status==='WAITING_CLARIFICATION'){
    const result=record.result||{status:record.status,reply:'（结果已恢复）',requestId:record.requestId};
    if(record.question&&!result.question)result.question=record.question;
@@ -245,6 +260,7 @@ async function sendReportAssistant(text,{mode=activeAssistantMode(),targetId=sel
  if(!targetId||!getDesignComponent(targetId)){appendAssistantMessage(mode,'请先在画布上选中一个组件，再描述展示需求。','需要目标');save();refreshReportAssistant(true);return;}
  // R06：同来源准备未完成时，相同上下文的重复发送直接忽略（只接受一次操作）。
  if(assistantPrepareBusy(sourceReportId,text))return;
+ assistantSessionChanged(ensureReportAssistant()[mode]);
 
  // §3.1：统一「取得服务端身份并就绪」——导入/映射解析、保存屏障、权威绑定、会话恢复。
  const prepared=await prepareReportForAssistant(sourceReportId,{epoch:epochAtStart});
@@ -289,6 +305,7 @@ async function sendReportAssistant(text,{mode=activeAssistantMode(),targetId=sel
  const clientMessageId='msg-'+crypto.randomUUID();
  const pendingQuestion=session.pendingQuestion;
  // 消息身份在上下文就绪后创建一次（S9）；此时才清空输入。
+ assistantSessionChanged(session);
  session.draft='';session.status='processing';session.handoff=null;session.lastFailed=null;
  const ctx={reportId:prepared.reportId,targetId,targetLabel:context.targetLabel,
   clientMessageId,sessionEpoch:prepared.epoch,mode,text,stages:[],output:'',traceId:null,finalApplied:false};
@@ -304,6 +321,7 @@ async function sendReportAssistant(text,{mode=activeAssistantMode(),targetId=sel
    onHttpError:(err)=>{
     // P03：HTTP错误分支写页面前核对归属；过期ctx只收尾自己的引用
     if(!assistantCtxOwned(ctx)){assistantReleaseStaleCtx(session,ctx);return;}
+    assistantSessionChanged(session);
     session.status='idle';session.activeStream=null;
     session.lastFailed={text,mode,targetId,error:err.message,code:err.code,traceId:err.traceId};
     appendAssistantMessage(mode,err.message,'错误 '+err.code+(err.traceId?(' · trace '+err.traceId):''),'agent');
@@ -323,6 +341,7 @@ async function sendReportAssistant(text,{mode=activeAssistantMode(),targetId=sel
    onParseError:(evt)=>{
     // P03：解析错误分支同样核对归属，旧请求的解析错误不得写入新页面
     if(!assistantCtxOwned(ctx)){assistantReleaseStaleCtx(session,ctx);return;}
+    assistantSessionChanged(session);
     appendAssistantMessage(mode,'收到无法解析的流事件，已进入结果核对。','流解析错误','agent');
    },
   });
@@ -331,6 +350,7 @@ function assistantPrepareBusy(sourceReportId,text){
  return prepareInFlight.has(sourceReportId);
 }
 function applyChatResponse(mode,session,result,requestText,fallbackTarget){
+ assistantSessionChanged(session);
  const targetId=result.proposal?result.proposal.targetId:fallbackTarget;
  const context=assistantContext(mode,targetId);
  session.status='idle';
@@ -367,6 +387,7 @@ async function applyDisplayAssistantDraft(proposalId){
  const applyRevision=ctx.proposalId===proposalId?ctx.revision:p.revision;
  const applyBase=ctx.proposalId===proposalId?ctx.baseVersion:p.baseVersion;
  const applyKey=ctx.proposalId===proposalId?ctx.idempotencyKey:('apply-'+proposalId+'-r'+p.revision+'-'+p.baseVersion);
+ assistantSessionChanged(session);
  try{
   const receipt=await applyProposalDraft(ridAtApply,p.id,{proposalRevision:applyRevision,baseVersion:applyBase,idempotencyKey:applyKey});
   if(state.activeReportId!==ridAtApply||sessionEpoch!==epochAtApply)return;
@@ -374,7 +395,9 @@ async function applyDisplayAssistantDraft(proposalId){
   // 复审第十轮（D）：Apply 正常成功后，**其后的报表 GET 回包期间**切报表——
   // A 的定义回包不得写入 B 的页面/会话（否则旧报表内容覆盖新页面）。
   if(state.activeReportId!==ridAtApply||sessionEpoch!==epochAtApply)return;
+  assistantSessionChanged(session);
   applyServerReportState(server);
+  if(ensureReportAssistant().component!==session)assistantSessionChanged(ensureReportAssistant().component);
   session.pending=null;session.pendingQuestion=null;step=4;
   if(selected&&!getDesignComponent(selected))selected='';
   appendAssistantMessage('component',receipt.changed?('展示草案已应用，生成 v'+receipt.appliedVersion+'。'):'候选与当前版本一致，未生成新版本。',receipt.changed?'共享报表版本已更新 · 模拟供数已关联':'无实质变化','agent',{...assistantContext('component'),targetId:p.targetId,targetLabel:p.targetLabel});
@@ -421,10 +444,15 @@ async function syncAgentSession(reportId){
  if(!reportId)return;
  // R24：捕获页面代次——await返回后复核；旧同步（A→B→A）不得覆盖新页面状态。
  const epochAtSync=sessionEpoch;
+ const sessionAtSync=ensureReportAssistant().component;
+ const runtime=assistantRuntime(sessionAtSync);
+ const sequence=++runtime.syncSequence,generation=runtime.generation;
  try{
   const view=await fetchAgentSession(reportId);
   // R24：await后复核 reportId+sessionEpoch（此前只比reportId）。
-  if(state.activeReportId!==reportId||sessionEpoch!==epochAtSync)return;
+  if(state.activeReportId!==reportId||sessionEpoch!==epochAtSync
+    ||ensureReportAssistant().component!==sessionAtSync
+    ||runtime.syncSequence!==sequence||runtime.generation!==generation)return;
   state.messages=view.messages.filter(m=>m.role==='user'||m.role==='agent').map(m=>({role:m.role,text:m.content,meta:'',context:null}));
   const session=ensureReportAssistant().component;
   const pendingView=view.pendingProposal;
@@ -493,7 +521,11 @@ document.addEventListener('click',event=>{
  else if(action==='apply-display')applyDisplayAssistantDraft(button.dataset.proposalId);
  else if(action==='discard'){
   const target=session.pending;
-  (async()=>{try{if(target)await discardProposalDraft(state.activeReportId,target.id,target.revision);}catch(err){if(!['STALE_REVISION','PROPOSAL_NOT_FOUND'].includes(err.code)){toast('放弃失败：'+err.message);return;}}
+  const discardReport=state.activeReportId,discardEpoch=sessionEpoch;
+  assistantSessionChanged(session);const discardGeneration=assistantRuntime(session).generation;
+  (async()=>{try{if(target)await discardProposalDraft(discardReport,target.id,target.revision);}catch(err){if(!['STALE_REVISION','PROPOSAL_NOT_FOUND'].includes(err.code)){toast('放弃失败：'+err.message);return;}}
+   if(state.activeReportId!==discardReport||sessionEpoch!==discardEpoch||ensureReportAssistant()[mode]!==session||assistantRuntime(session).generation!==discardGeneration)return;
+   assistantSessionChanged(session);
    session.pending=null;session.pendingQuestion=null;appendAssistantMessage(mode,'草案已放弃，报表未修改。','草案已清除');save();refreshReportAssistant(true);})();
  }
  else if(action==='retry'){

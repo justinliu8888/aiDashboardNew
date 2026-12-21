@@ -1,16 +1,22 @@
 'use strict';
 let publicationDialog=null;
+let runViewSeq=0;   // 20261221：运行详情回包归属令牌
+let pendingRefreshReportId=null;   // 20261221 P1：待刷新状态对应的报表
 function publicationServerState(id){state.publicationServer||={};return state.publicationServer[id]||={publications:[],runs:[],loaded:false};}
-async function syncPublicationServer(id){
+async function syncPublicationServer(id,{strict=false,owns=()=>true}={}){
  // 关卡 E（复审第七轮）：页面统一读服务端状态——发布/历史/运行不再读浏览器旧状态。
  try{
-  const pubs=await fetch(`/api/reports/${encodeURIComponent(id)}/publications?user=tester`).then(r=>r.json());
-  const runs=await fetch(`/api/reports/${encodeURIComponent(id)}/simulation-runs?user=tester`).then(r=>r.json());
+  const root=`/api/reports/${encodeURIComponent(id)}`;
+  const [pubs,runs]=await Promise.all([
+   apiFetch(root+'/publications?user=tester',{timeoutMs:5000}),
+   apiFetch(root+'/simulation-runs?user=tester',{timeoutMs:5000})]);
+  if(!Array.isArray(pubs?.publications)||!Array.isArray(runs?.runs))throw new Error('发布记录响应不完整');
+  if(!owns())return;
   const s=publicationServerState(id);
   s.publications=pubs.publications||[];s.runs=runs.runs||[];s.loaded=true;
   state.publicationRuns=(s.runs||[]).map(r=>({id:r.run_id,reportId:id,name:publicationRecord(id)?.name||'',releaseId:r.snapshot_id,releaseLabel:r.label||'',designVersion:r.design_version,createdAt:r.created_at,status:r.status==='completed_with_failures'?'离线完成(含失败)':r.status==='completed'?'离线完成':r.status}));
   save();
- }catch(e){/* 演示后端不可用时维持本地视图 */}
+ }catch(e){if(strict)throw e;/* 演示后端不可用时维持本地视图 */}
 }
 function publicationState(id){state.publications||={};return state.publications[id]||={releases:[],activeId:null,enabled:false,events:[]};}
 // 关卡 E（复审第八轮）：页面统一读服务端状态——publicationState 仅做本地回退，
@@ -44,7 +50,8 @@ function publicationStatus(id){
  const p=publicationState(id),r=currentPublication(id);if(!p.releases.length)return '未发布';if(!r)return '未设当前版本';return '已发布';}
 function publicationAction(label,action,id,icon,extra=''){return `<button type="button" class="text-btn publication-command" data-publication-action="${action}" data-report="${esc(id)}" ${extra}>${icon?ico(icon):''}${label}</button>`;}
 function publicationList(){
- const rows=state.policies.filter(p=>(p.name+p.id).includes(filter)&&(!statusFilter||(statusFilter==='草稿'?publicationStatus(p.id)!=='已发布':publicationState(p.id).enabled===(statusFilter==='启用'))));
+ const enabledOf=(id)=>serverPubs(id).length>0?serverEnabled(id):publicationState(id).enabled;
+ const rows=state.policies.filter(p=>(p.name+p.id).includes(filter)&&(!statusFilter||(statusFilter==='草稿'?publicationStatus(p.id)!=='已发布':enabledOf(p.id)===(statusFilter==='启用'))));
  return `<div class="toolbar"><div class="row"><h2>报表设计</h2>${tag(state.policies.length+' 项报表')}</div>${btn('新建报表','create-policy','plus',true)}</div>${filters()}${dataTable(['报表名称 / 编码','草稿版本','当前发布版本','发布状态','执行状态','最近执行结果','操作'],rows.map(p=>{
   const d=publicationDraft(p.id),r=currentPublication(p.id),ps=publicationState(p.id),status=publicationStatus(p.id);
   const srvEnabled=serverEnabled(p.id),srvPub=serverPub(p.id);
@@ -89,6 +96,11 @@ function publicationChanges(oldBundle,bundle){
  if(JSON.stringify(oldBundle.catalogs)!==JSON.stringify(bundle.catalogs))changes.push('数据目录口径快照');
  return changes.length?changes:['定义无变化'];
 }
+// 20261221 P1：写入已确认、随后状态读回失败——持续可见的待刷新提示与只读刷新入口
+function showPendingRefreshDialog(reportId,summary,refreshAction){
+ pendingRefreshReportId=reportId;
+ publicationModal('已提交，状态待刷新',`<p class="publication-ok">${ico('circle-check')}${esc(summary)}。后台写入已确认，但状态刷新失败。</p><p class="publication-section">以下刷新只读取状态，不会再次写入。</p><div id="publication-error" class="binding-error" role="alert"></div>`,btn('稍后再说','close')+`<button type="button" class="btn primary" data-publication-action="publication-refresh" data-report="${esc(reportId)}">${ico('refresh-cw')}只读刷新状态</button>`);
+}
 function publicationModal(title,body,actions){modal(title,body,actions);document.querySelector('.modal').classList.add('publication-dialog');}
 function clearPublicationDialog(){const preview=document.querySelector('#publication-preview');if(preview){disposeReportCharts(preview);preview.replaceChildren();}publicationDialog=null;document.querySelector('.modal')?.classList.remove('publication-dialog','publication-drawer');}
 function openPublish(id){
@@ -99,24 +111,49 @@ function openPublish(id){
 }
 function submitPublication(form){
  const ctx=publicationDialog;if(ctx?.kind!=='publish')return;
- const id=ctx.reportId,error=msg=>document.querySelector('#publication-error').textContent=msg,checks=publicationChecks(id),bundle=publicationBundle(id),data=new FormData(form);
+ // 20261221 P1：在途守卫最先判断——写入期间到达的提交直接忽略
+ if(ctx.inFlight)return;
+ const id=ctx.reportId;
+ const error=msg=>{const n=document.querySelector('#publication-error');if(n)n.textContent=msg;};
+ const checks=publicationChecks(id),bundle=publicationBundle(id),data=new FormData(form);
  if(ctx.version!==publicationDraft(id).version||ctx.signature!==JSON.stringify(bundle))return error('草稿或目录已变化，请重新打开发布窗口');
  if(checks.errors.length)return error(checks.errors.join('；'));
  const comment=String(data.get('comment')||'').trim();if(!comment)return error('请填写发布说明');
  if(checks.warnings.length&&!data.has('samples'))return error('请明确确认示例数据使用范围，或先完成全部数据绑定');
- // 关卡 E：发布走服务端不可变快照（页面不再独立决定发布结果）
- publishToServer(id,publicationDraft(id).version,comment,data.has('activate'),data.has('enable'),checks.warnings.length>0,close,render,error,toast);
+ // 校验全部通过后才置在途标记并禁用提交按钮（早退错误不卡死提交）
+ ctx.inFlight=true;
+ const submitBtn=document.querySelector('#modal-actions button[type=submit]');
+ if(submitBtn)submitBtn.disabled=true;
+ publishToServer(id,publicationDraft(id).version,comment,data.has('activate'),data.has('enable'),checks.warnings.length>0,close,render,error,toast,ctx);
 }
-async function publishToServer(reportId,designVersion,comment,activate,enable,sampleMode,closeFn,renderFn,errorFn,toastFn){
+async function publishToServer(reportId,designVersion,comment,activate,enable,sampleMode,closeFn,renderFn,errorFn,toastFn,ctx){
+ const myDialog=ctx||null;   // 20261221：迟到回包只更新归属正确的数据
+ let written=null;            // 已确认写入的回执（发布号）
  try{
   const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({designVersion,comment,activate,enable,sampleMode})});
   const text=await res.text();let body=null;try{body=text?JSON.parse(text):null;}catch(e){}
   if(!res.ok){const d=body&&body.detail?body.detail:body;throw new Error((d&&d.message)||text.slice(0,160));}
+  written=body;
   toastFn('已发布 '+body.label+'（设计 v'+body.designVersion+'），草稿与会话保持不变');
-  // 关卡 E：先同步服务端状态再渲染，行内「已发布/启用」不滞留旧值
-  if(typeof syncPublicationServer==='function')await syncPublicationServer(reportId);
+  // 20261221 P1：严格读回——已写入但 GET 失败时给持续可见的待刷新提示+只读刷新
+  try{
+   if(typeof syncPublicationServer==='function')await syncPublicationServer(reportId,{strict:true,owns:()=>publicationDialog===myDialog});
+  }catch(syncErr){
+   if(myDialog&&publicationDialog===myDialog){
+    showPendingRefreshDialog(reportId,'发布 '+written.label+' 已提交','publication-refresh');
+   }
+   return;   // 写入成功但状态待刷新：不误报失败，不再走 error 路径
+  }
+  if(myDialog&&publicationDialog!==myDialog)return;   // 迟到成功回包不关新弹窗
   closeFn();renderFn();
- }catch(err){errorFn(err.message);}
+ }catch(err){
+  if(ctx)ctx.inFlight=false;   // 明确业务失败：恢复按钮允许重试
+  const submitBtn=document.querySelector('#modal-actions button[type=submit]');
+  if(submitBtn)submitBtn.disabled=false;
+  errorFn(err.message);
+ }finally{
+  if(ctx)ctx.inFlight=false;
+ }
 }
 function historyButtons(id,tab){return `<div class="publication-history-tabs" role="tablist">${[['design','设计历史'],['release','发布历史']].map(([key,label])=>`<button type="button" role="tab" aria-selected="${tab===key}" data-publication-action="history-tab" data-report="${esc(id)}" data-tab="${key}">${label}</button>`).join('')}</div>`;}
 async function openPublicationHistory(id,tab='design'){
@@ -165,9 +202,23 @@ function confirmPublicationAction(action,id,extra={}){
  if(action==='restore'&&!v||action==='rollback'&&!r)return;
  publicationModal({restore:'恢复设计版本',rollback:'切换发布版本',toggle:srvEnabled?'停用执行':'启用执行',run:'手动运行'}[action],`<h3>${esc(p.name)}</h3><p class="publication-section">${esc(text)}</p><div id="publication-error" class="binding-error" role="alert"></div>`,btn('取消','close')+`<button type="button" class="btn primary" data-publication-action="confirm">${ico('check')}确认</button>`);
  publicationDialog={kind:'confirm',action,reportId:id,...extra,version:d.version};
+ // 三次复审 §4.2：弹窗固化 reportId、目标发布、原 enabled、目标 enabled、
+ // 设计版本与弹窗身份（对象引用），确认后按用户当时选择精确提交。
+ if(action==='toggle'){
+  publicationDialog.targetEnabled=!srvEnabled;
+  publicationDialog.expectedActivePublicationId=srvPub?srvPub.publicationId:null;
+  publicationDialog.expectedEnabled=!!srvEnabled;
+ }else if(action==='rollback'){
+  publicationDialog.expectedActivePublicationId=srvPub?srvPub.publicationId:null;
+  publicationDialog.expectedActiveEnabled=srvPub?!!srvEnabled:null;
+  publicationDialog.targetDesignVersion=r?r.designVersion:null;
+ }else if(action==='run'){
+  publicationDialog.expectedActivePublicationId=srvPub?srvPub.publicationId:null;
+ }
 }
 function executePublicationAction(){
  const ctx=publicationDialog;if(ctx?.kind!=='confirm')return;
+ if(ctx.inFlight)return;   // 三次复审 R24/R25：在途保护，双击只发一笔
  const closeFn=()=>close(),renderFn=()=>render(),toastFn=t=>toast(t);
  const error=msg=>document.querySelector('#publication-error')?.textContent!==undefined
    ? (()=>{const n=document.querySelector('#publication-error');if(n)n.textContent=msg;})()
@@ -181,67 +232,150 @@ function executePublicationAction(){
   // 关卡 D：历史恢复走服务端人工保存（生成新版本，旧待确认草案过期）。
   // 复审第九轮（E）：baseVersion 用**弹窗打开时**固化的版本（ctx.version），
   // 服务端按 VERSION_CONFLICT 拒绝过期恢复，而非静默按当前版本提交。
-  restoreDesignFromHistory(id,ctx.versionToRestore,v,ctx.version,closeFn,renderFn,error,toast);
+  restoreDesignFromHistory(ctx,v,error);
   return;
- }else if(action==='rollback'){rollbackPublication(id,ctx.releaseId,closeFn,renderFn,error);return;}
- else if(action==='toggle'){togglePublication(id,closeFn,renderFn,error);return;}
- else if(action==='run'){runPublication(id,closeFn,renderFn,error,toast);return;}
+ }else if(action==='rollback'){return rollbackPublication(id,ctx,closeFn,renderFn,error);}
+ else if(action==='toggle'){togglePublication(id,ctx,closeFn,renderFn,error,toastFn);return;}
+ else if(action==='run'){runPublication(id,ctx,closeFn,renderFn,error,toastFn);return;}
  toast('操作已保存');closeFn();renderFn();
 }
-async function restoreDesignFromHistory(reportId,fromVersion,v,baseVersionAtOpen,closeFn,renderFn,errorFn,toastFn){
+async function restoreDesignFromHistory(ctx,v,errorFn){
+ if(ctx.inFlight)return;
+ ctx.inFlight=true;
+ const {reportId,versionToRestore:fromVersion,version:baseVersionAtOpen}=ctx;
+ const startEpoch=sessionEpoch,startPage=page,startModal=modalEpoch;
+ const cleanupOwner=()=>publicationDialog===ctx&&sessionEpoch===startEpoch&&page===startPage;
+ const stillOwns=()=>cleanupOwner()&&modalEpoch===startModal;
+ let template=v.template;
  try{
-  // 复审第九轮（E）：服务端按历史版本读取定义（v.template 来自打开弹窗时的
-  // 服务端定义），baseVersion 核对**打开弹窗时**的当前版本——期间版本已推进
-  // 则服务端 VERSION_CONFLICT 拒绝。
-  let template=v.template;
   if(!template){
-   const hist=await fetch(`/api/reports/${encodeURIComponent(reportId)}/versions/${encodeURIComponent(fromVersion)}?user=tester`);
-   if(!hist.ok)throw new Error('服务端没有该历史版本的定义');
-   template=(await hist.json()).template;
+   // 获取来源：历史 GET 只取定义，基线仍是打开弹窗时的 ctx.version（GET 不改基线）。
+   const hist=await fetchReportVersion(reportId,fromVersion);
+   template=hist&&hist.template;
+   if(!template)throw new Error('服务端没有该历史版本的定义');
   }
-  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/definitions?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({template,baseVersion:baseVersionAtOpen,restoreOfVersion:Number(fromVersion),summary:'恢复设计 v'+v.version})});
-  const text=await res.text();let body=null;try{body=text?JSON.parse(text):null;}catch(e){}
-  if(!res.ok){const d=body&&(body.detail||body);throw new Error((d&&d.code==='VERSION_CONFLICT'?'设计历史已变化（当前版本已推进），请重新打开发布历史再恢复：':(d&&d.message)||text.slice(0,160)));}
-  toastFn('已恢复设计 v'+v.version+' 为 v'+body.version+'；旧待确认草案已过期');
-  await syncPublicationServer(reportId);closeFn();renderFn();
- }catch(err){errorFn(err.message);}
+  if(!stillOwns())return;
+  await enqueueReportSave(reportId,template,baseVersionAtOpen,'恢复设计 v'+v.version,null,{
+   restoreOfVersion:Number(fromVersion),stillOwns,cleanupOwner,
+   afterSuccess:(server,owns)=>refreshRestoredPublication(reportId,server.version,owns)});
+ }catch(err){
+  // 服务端清理清单已由共用确认弹窗接管（取消无写入/确认重发原恢复）；
+  // 冲突与失败在原弹窗以文案呈现，旧弹窗被拒绝且无额外修订。
+  if(err.code==='BINDING_CLEANUP_REQUIRED'||!stillOwns())return;
+  errorFn(err.code==='VERSION_CONFLICT'||err.code==='REPORT_REVISION_CONFLICT'
+   ?'设计历史已变化（当前版本已推进），请重新打开发布历史再恢复':'操作失败：'+(err.message||String(err)));
+ }finally{ctx.inFlight=false;}
 }
-async function rollbackPublication(reportId,releaseId,closeFn,renderFn,errorFn){
+async function refreshRestoredPublication(reportId,revision,owns){
  try{
-  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications/${encodeURIComponent(releaseId)}/activate?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:true})});
-  if(!res.ok){const t=await res.text();throw new Error(t.slice(0,160));}
-  await syncPublicationServer(reportId);closeFn();renderFn();
- }catch(err){errorFn(err.message);}
+  const [fresh]=await Promise.all([
+   fetchReportState(reportId,{timeoutMs:5000}),
+   syncPublicationServer(reportId,{strict:true,owns})]);
+  if(!owns())return;
+  if(fresh?.reportId!==reportId||fresh.version<revision||!Array.isArray(fresh.versions))throw new Error('草稿刷新结果不完整');
+  if(state.activeReportId!==reportId){
+   state.designs||={};
+   Object.assign(state.designs[reportId]||={}, {template:fresh.template,version:fresh.version,
+    confirmed:!!fresh.confirmed,versions:fresh.versions.map(v=>({...v,template:v.version===fresh.version?fresh.template:null}))});
+   save();
+  }
+  close();render();toast('已恢复设计，生成 v'+revision);
+ }catch{
+  if(!owns())return;
+  modal('恢复已提交',`<p>已生成 v${esc(String(revision))}，但刷新失败。重试只读取，不会再次恢复。</p>`,
+   btn('关闭','close')+'<button type="button" id="retry-restored-publication" class="btn primary">重试刷新</button>');
+  const retryEpoch=sessionEpoch,retryModal=modalEpoch,retryPage=page;
+  const retryOwns=()=>sessionEpoch===retryEpoch&&modalEpoch===retryModal&&page===retryPage;
+  $('#retry-restored-publication').onclick=async e=>{
+   const button=e.currentTarget;button.disabled=true;
+   try{await refreshRestoredPublication(reportId,revision,retryOwns);}
+   finally{button.disabled=false;}
+  };
+ }
 }
-async function togglePublication(reportId,closeFn,renderFn,errorFn){
- // 关卡 E：启停走服务端 enable 字段（对当前发布 activate+enable 切换）
+async function rollbackPublication(reportId,ctx,closeFn,renderFn,errorFn){
+ ctx.inFlight=true;
+ try{
+  // 三次复审 R24：携带用户确认时的活动发布与启用状态；漂移由后台 409 兜底
+  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications/${encodeURIComponent(ctx.releaseId)}/activate?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:true,expectedActivePublicationId:ctx.expectedActivePublicationId,expectedActiveEnabled:ctx.expectedActiveEnabled})});
+  const t=await res.text();let body=null;try{body=t?JSON.parse(t):null;}catch(e){}
+  if(!res.ok){const d=body&&body.detail?body.detail:body;throw new Error((d&&d.message)||t.slice(0,160));}
+  // 20261221 P1：严格读回；已写入但刷新失败→持续待刷新弹窗+只读刷新
+  try{await syncPublicationServer(reportId,{strict:true});}
+  catch(syncErr){
+   if(publicationDialog===ctx){showPendingRefreshDialog(reportId,'切换到 '+body.label+' 已提交','publication-refresh');}
+   return;
+  }
+  if(publicationDialog!==ctx)return;   // 迟到回包不得关闭新弹窗
+  closeFn();renderFn();toast('已切换到 '+body.label+'（设计 v'+body.designVersion+'）');
+ }catch(err){errorFn(err.message+'；请刷新核对后再试');}
+ finally{ctx.inFlight=false;}
+}
+async function togglePublication(reportId,ctx,closeFn,renderFn,errorFn,toastFn){
+ // 关卡 E + 三次复审 R24：启停走服务端 enable 字段；**精确提交用户在弹窗
+ // 确认时的目标值**（不按最新状态直接取反）；携带 expected 条件由后台
+ // 同事务核验（漂移 409 零落库）。toastFn 由调用方传入（原缺陷：引用未传
+ // 入的 toastFn 导致停用成功反报错）。
+ ctx.inFlight=true;
  try{
   const pubs=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications?user=tester`).then(r=>r.json());
+  if(publicationDialog!==ctx)return;
   const act=(pubs.publications||[]).find(p=>p.active);
   if(!act)throw new Error('请先发布报表');
-  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications/${encodeURIComponent(act.publicationId)}/activate?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:!act.enabled})});
-  if(!res.ok){const t=await res.text();throw new Error(t.slice(0,160));}
-  await syncPublicationServer(reportId);closeFn();renderFn();
-  toastFn(act.enabled?'执行已停用':'执行已启用');
- }catch(err){errorFn(err.message);}
+  if(act.publicationId!==ctx.expectedActivePublicationId){
+   throw new Error('当前活动发布已变化，请刷新核对后重新确认');
+  }
+  const targetEnabled=!!ctx.targetEnabled;
+  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications/${encodeURIComponent(act.publicationId)}/activate?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enable:targetEnabled,expectedActivePublicationId:ctx.expectedActivePublicationId,expectedEnabled:ctx.expectedEnabled})});
+  const t=await res.text();let body=null;try{body=t?JSON.parse(t):null;}catch(e){}
+  if(!res.ok){const d=body&&body.detail?body.detail:body;throw new Error((d&&d.message)||t.slice(0,160));}
+  // 20261221 P1：严格读回；已写入但刷新失败→待刷新弹窗+只读刷新
+  try{await syncPublicationServer(reportId,{strict:true});}
+  catch(syncErr){
+   if(publicationDialog===ctx){showPendingRefreshDialog(reportId,'启停已提交（目标 '+(targetEnabled?'启用':'停用')+'）','publication-refresh');}
+   return;
+  }
+  toastFn(targetEnabled?'执行已启用':'执行已停用');
+
+ }catch(err){errorFn(err.message+'；请刷新核对后再试');}
+ finally{ctx.inFlight=false;}
 }
-async function runPublication(reportId,closeFn,renderFn,errorFn,toastFn){
+async function runPublication(reportId,ctx,closeFn,renderFn,errorFn,toastFn){
+ // 三次复审 R25：用户确认运行 A、当前已切 B 时停止并提示重新确认（前端
+ // 预检 + expected 字段由 T2 后端条件兜底）；正常运行只提交 A。
+ ctx.inFlight=true;
  try{
   const active=await fetch(`/api/reports/${encodeURIComponent(reportId)}/publications?user=tester`).then(r=>r.json());
+  if(publicationDialog!==ctx)return;
   const act=(active.publications||[]).find(p=>p.active);
   if(!act)throw new Error('请先发布报表');
+  if(act.publicationId!==ctx.expectedActivePublicationId){
+   throw new Error('当前活动发布已切换，请重新确认后再运行');
+  }
   if(!act.enabled)throw new Error('当前发布未启用执行');
-  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/simulation-runs?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({publicationId:act.publicationId})});
+  const res=await fetch(`/api/reports/${encodeURIComponent(reportId)}/simulation-runs?user=tester`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({publicationId:act.publicationId,expectedActivePublicationId:ctx.expectedActivePublicationId})});
   const text=await res.text();let body=null;try{body=text?JSON.parse(text):null;}catch(e){}
   if(!res.ok){const d=body&&body.detail?body.detail:body;throw new Error((d&&d.message)||text.slice(0,160));}
-  await syncPublicationServer(reportId);
+  // 20261221 P1：严格读回；已写入但刷新失败→待刷新弹窗+只读刷新
+  try{await syncPublicationServer(reportId,{strict:true});}
+  catch(syncErr){
+   if(publicationDialog===ctx){showPendingRefreshDialog(reportId,'运行 '+body.runId+' 已发起','run-refresh');}
+   return;
+  }
   toastFn('模拟运行已发起：'+body.runId+'（'+body.status+'）');
   closeFn();renderFn();
  }catch(err){errorFn(err.message);}
+ finally{ctx.inFlight=false;}
+}
+// 20261221 P1：运行状态→展示文字/颜色；未知状态给保守占位
+function runStatusTag(status){
+ const map={'running':['运行中','amber'],'completed':['完成','green'],'completed_with_failures':['含失败','red'],'failed':['失败','red']};
+ const pair=map[status]||['状态未知（'+String(status||'--')+'）','amber'];
+ return tag(pair[0],pair[1]);
 }
 function publicationRunRows(){
  const id=state.activeReportId||state.policies[0]?.id;if(!id)return [];
- return serverRuns(id).slice().reverse().map(r=>[esc(r.run_id),esc(publicationRecord(id)?.name||''),'v'+(r.design_version||''),'手动（模拟）',new Date(r.created_at).toLocaleString('zh-CN'),tag(r.status==='completed_with_failures'?'含失败':r.status==='failed'?'失败':'完成',r.status==='failed'?'red':'green'),'--',publicationAction('查看快照','run-view',id,'eye',`data-run="${r.run_id}"`)]);}
+ return serverRuns(id).slice().reverse().map(r=>[esc(r.run_id),esc(publicationRecord(id)?.name||''),'v'+(r.design_version||''),'手动（模拟）',new Date(r.created_at).toLocaleString('zh-CN'),runStatusTag(r.status),'--',publicationAction('查看快照','run-view',id,'eye',`data-run="${r.run_id}"`)]);}
 document.addEventListener('click',event=>{
  const b=event.target.closest('[data-publication-action]');if(!b||b.disabled)return;const id=b.dataset.report,action=b.dataset.publicationAction;
  if(action==='publish')openPublish(id);else if(action==='history'||action==='history-tab')openPublicationHistory(id,b.dataset.tab||'design');
@@ -249,12 +383,37 @@ document.addEventListener('click',event=>{
  else if(action==='restore')confirmPublicationAction('restore',id,{version:b.dataset.version,versionToRestore:b.dataset.version});
  else if(action==='rollback')confirmPublicationAction('rollback',id,{releaseId:b.dataset.release});
  else if(action==='toggle'||action==='run')confirmPublicationAction(action,id);
+ else if(action==='publication-refresh'||action==='run-refresh'){
+  // 20261221 P1：只读刷新入口——零写请求，仅重新同步状态
+  const target=action==='publication-refresh'?pendingRefreshReportId:id;
+  publicationModal('正在刷新状态','<p class="publication-section">只读刷新中……</p>',btn('关闭','close'));
+  syncPublicationServer(target,{strict:true}).then(()=>{
+   publicationModal('状态已刷新','<p class="publication-ok">'+ico('circle-check')+'后台状态已读取，页面已更新。</p>',btn('关闭','close'));
+   render();
+  }).catch(err=>publicationModal('状态刷新仍失败',`<p class="publication-error">${ico('circle-x')}${esc(String(err.message||err))}</p><p class="publication-section">写入已确认；请稍后再试只读刷新。</p>`,btn('关闭','close')));
+ }
  else if(action==='confirm')executePublicationAction();
  else if(action==='run-view'){
-  const r=state.publicationRuns?.find(r=>r.id===b.dataset.run);if(!r)return;
+  // 20261221 补修：回包归属令牌——点击时取号，回包/绘图仅在仍是最新选择时
+  // 应用；旧响应不得夺回界面，绘图只能在预览节点插入后发生。
+  runViewSeq+=1;const myRunViewSeq=runViewSeq;
+  // 三次复审 R26/R27：列表与详情按**同一 reportId+runId** 取数，淘汰对最后
+  // 一次同步的全局 state.publicationRuns 的依赖（A、B 分别同步后点开 A 的
+  // 记录必须仍取 A 的 runId）。旧记录缺发布走缺失占位。
+  const runReportId=b.dataset.report||id;
+  const r=(serverRuns(runReportId)||[]).map(x=>({id:x.run_id,reportId:runReportId,
+    name:publicationRecord(runReportId)?.name||'',releaseId:x.snapshot_id,
+    releaseLabel:x.label||'--（发布记录缺失）',designVersion:x.design_version})).find(x=>x.id===b.dataset.run)||null;
   // 复审第九轮（E）：从运行记录读回**已物化结果**，按原发布快照整版展示。
   // （此前把单个组件传给要求整份报表的 paper()，打开即报错。）
-  fetch(`/api/reports/${encodeURIComponent(r.reportId)}/simulation-runs/${encodeURIComponent(r.id)}?user=tester`).then(res=>res.json()).then(rec=>{
+  // 三次复审 R26：run 记录缺失（如同步前点开/旧记录）也按 reportId+runId
+  // 取数，404 走明确错误弹窗而非静默返回。
+  fetch(`/api/reports/${encodeURIComponent(runReportId)}/simulation-runs/${encodeURIComponent(b.dataset.run)}?user=tester`).then(res=>{
+   if(!res.ok)throw new Error('运行记录读取失败（HTTP '+res.status+'）');
+   return res.json();}).then(rec=>{
+   if(rec.status==='running')throw new Error('运行进行中，请稍后刷新查看结果');
+   if(!rec.publication)rec.publication={label:(r&&r.releaseLabel)||'--（发布记录缺失）',
+    designVersion:(r&&r.designVersion)||'--',publicationId:'--',snapshot:null};   // 缺失占位
    const comps=(rec.result&&rec.result.components)||{};
    const snapDef=rec.publication&&rec.publication.snapshot&&rec.publication.snapshot.definition;
    let resultHtml;
@@ -267,20 +426,32 @@ document.addEventListener('click',event=>{
       {slots:c.slotResults||{},dataIdentity:'archived-run',simulated:true,frozen:true}]));
     const prevSupply=window.reportAgentSupply;
     window.reportAgentSupply=archived;
-    resultHtml=`<div id="publication-preview" class="report-result">${paper(view,false)}</div>`;
-    window.reportAgentSupply=prevSupply;
+    try{
+     resultHtml=`<div id="publication-preview" class="report-result">${paper(view,false)}</div>`;
+    }finally{
+     // 三次复审 R26：归档临时供数在正常和异常路径都还原
+     window.reportAgentSupply=prevSupply;
+    }
    }else{
     resultHtml='<div class="empty">运行记录无已物化结果'+(rec.error?`：${esc(rec.error)}`:'')+'</div>';
    }
    const failures=(rec.result&&rec.result.failures)||[];
-   publicationModal('模拟运行 · '+(rec.publication&&rec.publication.label||r.releaseLabel),
-    `<p>${esc(r.name)} · 运行 ${esc(rec.run_id||r.id||'--')} · 发布 ${(rec.publication&&rec.publication.publicationId)||r.releaseId||'--'} · 设计 v${(rec.publication&&rec.publication.designVersion)||r.designVersion} · 状态 ${esc(rec.status)}${rec.error?` · ${esc(rec.error)}`:''}</p>`
+   // 三次复审 R26：catch 已在上方挂接（查询失败明确呈现）
+   if(myRunViewSeq!==runViewSeq)return;   // 迟到回包：不夺回界面
+   publicationModal('模拟运行 · '+(rec.publication&&rec.publication.label||r&&r.releaseLabel||'--'),
+    `<p>${esc(r?r.name:'')} · 运行 ${esc(rec.run_id||b.dataset.run||'--')} · 发布 ${(rec.publication&&rec.publication.publicationId)||'--'} · 设计 v${(rec.publication&&rec.publication.designVersion)||'--'} · 状态 ${esc(rec.status)}${rec.error?` · ${esc(rec.error)}`:''}</p>`
     +(failures.length?`<section class="publication-section"><h3>失败归档</h3>${failures.map(f=>`<p class="publication-warning">${ico('triangle-alert')}${esc(f.componentId)} / ${esc(f.slotId||'--')}：${esc(f.message||'')}</p>`).join('')}</section>`:'')
     +resultHtml
     +`<details class="publication-json"><summary>运行结果 JSON</summary><pre>${esc(JSON.stringify(rec.result,null,2))}</pre></details>`,
     btn('关闭','close'));
-   drawComponentCharts(document.querySelector('#publication-preview'));
-  }).catch(e=>publicationModal('运行记录读取失败',`<p>${esc(e.message)}</p>`,btn('关闭','close')));
+   const previewNode=document.querySelector('#publication-preview');
+   if(previewNode)drawComponentCharts(previewNode);   // 20261221：仅在节点插入后绘图
+  }).catch(err=>{
+   if(myRunViewSeq!==runViewSeq)return;   // 迟到失败回包不夺回界面
+   // 三次复审 R26：查询失败明确呈现，不静默无响应
+   publicationModal('模拟运行 · 详情读取失败',`<p class="publication-error">${ico('circle-x')}${esc(String(err.message||err))}</p><p class="publication-section">请刷新后重试；若持续失败请核对后台日志。</p>`,btn('关闭','close'));
+  });
+  // 20261221 补修：绘图移入回包处理内（预览节点插入后）；此处不再提前调用
  }
 });
 document.addEventListener('submit',event=>{if(event.target.getAttribute('id')==='publication-form'){event.preventDefault();submitPublication(event.target);}});

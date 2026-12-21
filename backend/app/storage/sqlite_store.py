@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS reports (
     owner           TEXT NOT NULL DEFAULT 'tester',
     current_version INTEGER NOT NULL DEFAULT 0,
     confirmed       INTEGER NOT NULL DEFAULT 0,
+    row_version     INTEGER NOT NULL DEFAULT 1,
+    settings_json   TEXT,
+    schema_version  INTEGER NOT NULL DEFAULT 1,
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
@@ -32,6 +35,13 @@ CREATE TABLE IF NOT EXISTS report_versions (
     report_id       TEXT NOT NULL REFERENCES reports(report_id),
     version         INTEGER NOT NULL,
     definition_json TEXT NOT NULL,
+    settings_json   TEXT,
+    schema_version  INTEGER NOT NULL DEFAULT 1,
+    content_hash    TEXT,
+    row_version     INTEGER,
+    restored_from   INTEGER,
+    source_proposal TEXT,
+    request_id      TEXT,
     summary         TEXT NOT NULL DEFAULT '',
     source          TEXT NOT NULL DEFAULT 'manual',
     created_at      TEXT NOT NULL,
@@ -42,8 +52,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
     report_id  TEXT NOT NULL REFERENCES reports(report_id),
     mode       TEXT NOT NULL,
+    user       TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    UNIQUE (report_id, mode)
+    UNIQUE (report_id, mode, user)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -248,6 +259,37 @@ CREATE TABLE IF NOT EXISTS trace_events (
     meta_json     TEXT,
     PRIMARY KEY (trace_id, seq)
 );
+
+-- M01（20261216 任务书 §3.3）：通用写操作幂等回执。
+-- 唯一 (actor, operation, resource, requestId)；同键同内容返回原结果，
+-- 同键异内容 409；成功回执优先于首次提交的版本/锁定/提案状态检查。
+CREATE TABLE IF NOT EXISTS write_receipts (
+    actor_id     TEXT NOT NULL,
+    operation    TEXT NOT NULL,
+    resource_key TEXT NOT NULL,
+    request_id   TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'SUCCESS',
+    result_json  TEXT NOT NULL,
+    revision     INTEGER,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (actor_id, operation, resource_key, request_id)
+);
+
+-- M02（详设 §2.3）：可重建的依赖投影（目录/文件资源引用），用于反查影响；
+-- 不是第二份配置事实源。
+CREATE TABLE IF NOT EXISTS report_dependencies (
+    report_id         TEXT NOT NULL,
+    revision          INTEGER NOT NULL,
+    owner_id          TEXT NOT NULL DEFAULT '',
+    dependency_type   TEXT NOT NULL,
+    dependency_key    TEXT NOT NULL,
+    dependency_version TEXT,
+    content_hash      TEXT,
+    created_at        TEXT NOT NULL,
+    PRIMARY KEY (report_id, revision, owner_id, dependency_type, dependency_key)
+);
 """
 
 
@@ -274,6 +316,7 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._tx_depth = 0
+        self._rollback_only = False
         self.conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -295,6 +338,77 @@ class Store:
             req_columns = {row["name"] for row in conn.execute("PRAGMA table_info(design_requests)")}
             if "stop_requested" not in req_columns:
                 conn.execute("ALTER TABLE design_requests ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0")
+            self._migrate_latest_design(conn)
+        # sessions 重建必须在外层事务之外：PRAGMA foreign_keys 在事务内是 no-op。
+        self._migrate_sessions_user_scope()
+
+    def _migrate_latest_design(self, conn: sqlite3.Connection) -> None:
+        """M01/M02/M03 增量迁移（20261216 任务书 A 批）：幂等、可重复。
+
+        - reports 补 row_version/settings_json/schema_version；
+        - report_versions 补 settings/schema/hash/rowVersion/来源列。
+        """
+        report_cols = {row["name"] for row in conn.execute("PRAGMA table_info(reports)")}
+        if "row_version" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1")
+        if "settings_json" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN settings_json TEXT")
+        if "schema_version" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1")
+        version_cols = {row["name"] for row in conn.execute("PRAGMA table_info(report_versions)")}
+        for column, ddl in (
+            ("settings_json", "ALTER TABLE report_versions ADD COLUMN settings_json TEXT"),
+            ("schema_version", "ALTER TABLE report_versions ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1"),
+            ("content_hash", "ALTER TABLE report_versions ADD COLUMN content_hash TEXT"),
+            ("row_version", "ALTER TABLE report_versions ADD COLUMN row_version INTEGER"),
+            ("restored_from", "ALTER TABLE report_versions ADD COLUMN restored_from INTEGER"),
+            ("source_proposal", "ALTER TABLE report_versions ADD COLUMN source_proposal TEXT"),
+            ("request_id", "ALTER TABLE report_versions ADD COLUMN request_id TEXT"),
+        ):
+            if column not in version_cols:
+                conn.execute(ddl)
+
+    def _migrate_sessions_user_scope(self) -> None:
+        """M03：sessions 受控重建为 (report_id, mode, user) 唯一。
+
+        已知 owner 的历史行归属原人；归属不明置空隔离，不复制给所有用户。
+        幂等：已带 user 列的库直接跳过（第二次打开无重复重建）。
+        """
+        with self._lock:
+            conn = self.conn
+            session_cols = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
+            if "user" in session_cols:
+                return
+            fk_on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+            conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("""
+                    CREATE TABLE sessions_migrated (
+                        session_id TEXT PRIMARY KEY,
+                        report_id  TEXT NOT NULL REFERENCES reports(report_id),
+                        mode       TEXT NOT NULL,
+                        user       TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        UNIQUE (report_id, mode, user)
+                    )
+                """)
+                conn.execute("""
+                    INSERT INTO sessions_migrated (session_id, report_id, mode, user, created_at)
+                    SELECT s.session_id, s.report_id, s.mode,
+                           COALESCE((SELECT r.owner FROM reports r
+                                     WHERE r.report_id = s.report_id), ''),
+                           s.created_at
+                    FROM sessions s
+                """)
+                conn.execute("DROP TABLE sessions")
+                conn.execute("ALTER TABLE sessions_migrated RENAME TO sessions")
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
 
     def close(self) -> None:
         with self._lock:
@@ -327,6 +441,9 @@ class Store:
             outermost = self._tx_depth == 0
             if outermost:
                 conn.execute("BEGIN IMMEDIATE")
+                # A2（20261217 补修）：rollback-only 语义——嵌套内层写后异常即使
+                # 被外层捕获，最外层提交前检查该标志并整体回滚，失败部分不得提交。
+                self._rollback_only = False
             self._tx_depth += 1
             try:
                 yield conn
@@ -334,11 +451,27 @@ class Store:
                 self._tx_depth -= 1
                 if self._tx_depth == 0:
                     conn.rollback()
+                else:
+                    self._rollback_only = True
                 raise
             else:
                 self._tx_depth -= 1
                 if self._tx_depth == 0:
-                    conn.commit()
+                    if self._rollback_only:
+                        conn.rollback()
+                        self._rollback_only = False
+                        raise RuntimeError(
+                            "嵌套事务曾发生异常（rollback-only），已整体回滚")
+                    # 复审第十一轮（M01）：commit 失败也必须收尾——回滚并保持
+                    # 连接处于可再次使用的非事务状态，异常向上传播给调用方。
+                    try:
+                        conn.commit()
+                    except BaseException:
+                        try:
+                            conn.rollback()
+                        except sqlite3.Error:
+                            pass
+                        raise
 
     # ---------- 报表与版本 ----------
 
@@ -399,33 +532,56 @@ class Store:
         now: str,
         expected_version: int | None,
         conn: sqlite3.Connection | None = None,
+        *,
+        settings: dict | None = None,
+        schema_version: int = 1,
+        content_hash: str | None = None,
+        restored_from: int | None = None,
+        source_proposal: str | None = None,
+        request_id: str | None = None,
+        expected_row_version: int | None = None,
     ) -> int:
         """乐观锁提交新版本；``expected_version`` 不一致抛 ``VersionConflict``。
 
+        M02：内容变化同时推进 rowVersion；可选携带完整 settings、schemaVersion、
+        contentHash 与恢复/请求来源（不可变快照的一部分）。
         在调用方事务内执行时可传入外部连接（共享同一笔事务）。
         """
         if conn is None:
             with self.transaction() as owned:
                 return self.commit_version(
-                    report_id, definition, summary, source, now, expected_version, conn=owned
+                    report_id, definition, summary, source, now, expected_version, conn=owned,
+                    settings=settings, schema_version=schema_version,
+                    content_hash=content_hash, restored_from=restored_from,
+                    source_proposal=source_proposal, request_id=request_id,
+                    expected_row_version=expected_row_version,
                 )
         row = conn.execute(
-            "SELECT current_version FROM reports WHERE report_id = ?", (report_id,)
+            "SELECT current_version, row_version FROM reports WHERE report_id = ?", (report_id,)
         ).fetchone()
         if row is None:
             raise KeyError(f"报表不存在：{report_id}")
         current = int(row["current_version"])
+        row_version = int(row["row_version"] or 1)
         if expected_version is not None and int(expected_version) != current:
             raise VersionConflict(expected=expected_version, actual=current)
+        if expected_row_version is not None and int(expected_row_version) != row_version:
+            raise RowVersionConflict(expected=int(expected_row_version), actual=row_version)
         revision = current + 1
+        new_row_version = row_version + 1
         conn.execute(
-            "INSERT INTO report_versions (report_id, version, definition_json, summary, source, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (report_id, revision, _dump(definition), summary, source, now),
+            "INSERT INTO report_versions (report_id, version, definition_json, settings_json,"
+            " schema_version, content_hash, row_version, restored_from, source_proposal,"
+            " request_id, summary, source, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (report_id, revision, _dump(definition), _dump(settings), int(schema_version),
+             content_hash, new_row_version, restored_from, source_proposal, request_id,
+             summary, source, now),
         )
         conn.execute(
-            "UPDATE reports SET current_version = ?, updated_at = ? WHERE report_id = ?",
-            (revision, now, report_id),
+            "UPDATE reports SET current_version = ?, row_version = ?, settings_json = ?,"
+            " schema_version = ?, updated_at = ? WHERE report_id = ?",
+            (revision, new_row_version, _dump(settings), int(schema_version), now, report_id),
         )
         # 共享版本已推进：等待确认中的旧基线草案原子转为 STALE（02–04 §3），
         # 已应用/已放弃/已过期的终态不受影响。
@@ -435,6 +591,126 @@ class Store:
             (now, report_id, revision),
         )
         return revision
+
+    def load_json(self, raw: str | None) -> Any:
+        return _load(raw)
+
+    def get_design_revision(self, report_id: str, version: int) -> dict | None:
+        """M02：完整不可变设计修订快照（定义+settings+来源+hash）。
+
+        与草案修订的 ``get_revision(proposal_id, revision)`` 不同名区分。"""
+        row = self._q(
+            "SELECT * FROM report_versions WHERE report_id = ? AND version = ?",
+            (report_id, version),
+        ).fetchone()
+        if not row:
+            return None
+        record = dict(row)
+        record["definition"] = _load(record.get("definition_json"))
+        record["settings"] = _load(record.get("settings_json"))
+        return record
+
+    def latest_restore_at_or_before(self, report_id: str, version: int) -> dict | None:
+        row = self._q(
+            "SELECT version, restored_from FROM report_versions"
+            " WHERE report_id = ? AND version <= ? AND restored_from IS NOT NULL"
+            " ORDER BY version DESC LIMIT 1", (report_id, int(version)),
+        ).fetchone()
+        return dict(row) if row else None
+
+    # ---------- M02：确认/解锁（只变 rowVersion，不增内容修订） ----------
+
+    def set_draft_state(
+        self, report_id: str, confirmed: bool, now: str,
+        expected_row_version: int | None = None,
+        conn: sqlite3.Connection | None = None,
+    ) -> dict:
+        """CONFIRMED/EDITABLE 切换：CAS rowVersion，不新增内容修订。"""
+        if conn is None:
+            with self.transaction() as owned:
+                return self.set_draft_state(
+                    report_id, confirmed, now, expected_row_version, conn=owned)
+        row = conn.execute(
+            "SELECT row_version, confirmed FROM reports WHERE report_id = ?", (report_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"报表不存在：{report_id}")
+        row_version = int(row["row_version"] or 1)
+        if expected_row_version is not None and int(expected_row_version) != row_version:
+            raise RowVersionConflict(expected=int(expected_row_version), actual=row_version)
+        new_row_version = row_version + 1
+        conn.execute(
+            "UPDATE reports SET confirmed = ?, row_version = ?, updated_at = ?"
+            " WHERE report_id = ? AND row_version = ?",
+            (1 if confirmed else 0, new_row_version, now, report_id, row_version),
+        )
+        record = conn.execute(
+            "SELECT * FROM reports WHERE report_id = ?", (report_id,)).fetchone()
+        return dict(record) if record else {}
+
+    # ---------- M01：通用写操作幂等回执 ----------
+
+    def get_write_receipt(self, actor_id: str, operation: str, resource_key: str,
+                          request_id: str) -> dict | None:
+        row = self._q(
+            "SELECT * FROM write_receipts WHERE actor_id = ? AND operation = ?"
+            " AND resource_key = ? AND request_id = ?",
+            (actor_id, operation, resource_key, request_id),
+        ).fetchone()
+        if not row:
+            return None
+        record = dict(row)
+        record["result"] = _load(record.get("result_json"))
+        return record
+
+    def record_write_receipt(
+        self, actor_id: str, operation: str, resource_key: str, request_id: str,
+        request_hash: str, result: dict, revision: int | None, now: str,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
+        if conn is None:
+            with self.transaction() as owned:
+                self.record_write_receipt(
+                    actor_id, operation, resource_key, request_id, request_hash,
+                    result, revision, now, conn=owned)
+                return
+        conn.execute(
+            "INSERT INTO write_receipts (actor_id, operation, resource_key, request_id,"
+            " request_hash, status, result_json, revision, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, 'SUCCESS', ?, ?, ?, ?)",
+            (actor_id, operation, resource_key, request_id, request_hash,
+             _dump(result), revision, now, now),
+        )
+
+    # ---------- M02：依赖投影（可重建，非配置事实源） ----------
+
+    def replace_dependencies(self, report_id: str, revision: int, rows: list[dict],
+                             now: str, conn: sqlite3.Connection | None = None) -> None:
+        if conn is None:
+            with self.transaction() as owned:
+                self.replace_dependencies(report_id, revision, rows, now, conn=owned)
+                return
+        conn.execute(
+            "DELETE FROM report_dependencies WHERE report_id = ? AND revision = ?",
+            (report_id, revision),
+        )
+        for row in rows:
+            conn.execute(
+                "INSERT OR IGNORE INTO report_dependencies (report_id, revision, owner_id,"
+                " dependency_type, dependency_key, dependency_version, content_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (report_id, revision, str(row.get("ownerId") or ""),
+                 str(row.get("type")), str(row.get("key")),
+                 row.get("version"), row.get("hash"), now),
+            )
+
+    def list_dependencies(self, report_id: str, revision: int) -> list[dict]:
+        rows = self._q(
+            "SELECT * FROM report_dependencies WHERE report_id = ? AND revision = ?"
+            " ORDER BY owner_id, dependency_type, dependency_key",
+            (report_id, revision),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def list_versions(self, report_id: str) -> list[dict]:
         rows = self._q(
@@ -446,10 +722,20 @@ class Store:
 
     # ---------- 会话与消息 ----------
 
-    def get_or_create_session(self, report_id: str, mode: str, now: str) -> str:
+    def get_session(self, report_id: str, mode: str, user: str = "") -> dict | None:
+        """M03：GET 只读——按 (report, mode, user) 取个人会话，不存在返回 None。"""
         row = self._q(
-            "SELECT session_id FROM sessions WHERE report_id = ? AND mode = ?",
-            (report_id, mode),
+            "SELECT * FROM sessions WHERE report_id = ? AND mode = ? AND user = ?",
+            (report_id, mode, user),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_or_create_session(
+        self, report_id: str, mode: str, now: str, user: str = "",
+    ) -> str:
+        row = self._q(
+            "SELECT session_id FROM sessions WHERE report_id = ? AND mode = ? AND user = ?",
+            (report_id, mode, user),
         ).fetchone()
         if row:
             return str(row["session_id"])
@@ -457,9 +743,16 @@ class Store:
 
         session_id = f"s-{uuid.uuid4().hex[:12]}"
         with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT session_id FROM sessions WHERE report_id = ? AND mode = ? AND user = ?",
+                (report_id, mode, user),
+            ).fetchone()
+            if existing:
+                return str(existing["session_id"])
             conn.execute(
-                "INSERT INTO sessions (session_id, report_id, mode, created_at) VALUES (?, ?, ?, ?)",
-                (session_id, report_id, mode, now),
+                "INSERT INTO sessions (session_id, report_id, mode, user, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (session_id, report_id, mode, user, now),
             )
         return session_id
 
@@ -871,6 +1164,16 @@ class Store:
 
     # ---------- 关卡 E：发布快照与模拟运行 ----------
 
+    def count_publications(self, report_id: str,
+                           conn: sqlite3.Connection | None = None) -> int:
+        """三次复审 R23：发布编号在**同一写事务内**读取，保证两连接并发发布编号可区分。"""
+        if conn is None:
+            with self.transaction() as owned:
+                return self.count_publications(report_id, conn=owned)
+        row = conn.execute("SELECT COUNT(*) AS c FROM publication_snapshots WHERE report_id = ?",
+                           (report_id,)).fetchone()
+        return int(row["c"] if row else 0)
+
     def insert_publication(self, record: dict, conn: sqlite3.Connection | None = None) -> None:
         if conn is None:
             with self.transaction() as owned:
@@ -899,9 +1202,11 @@ class Store:
             out.append(record)
         return out
 
-    def get_publication(self, publication_id: str) -> dict | None:
-        row = self._q("SELECT * FROM publication_snapshots WHERE publication_id = ?",
-                      (publication_id,)).fetchone()
+    def get_publication(self, publication_id: str, *,
+                        conn: sqlite3.Connection | None = None) -> dict | None:
+        query = conn.execute if conn is not None else self._q
+        row = query("SELECT * FROM publication_snapshots WHERE publication_id = ?",
+                    (publication_id,)).fetchone()
         if not row:
             return None
         record = dict(row)
@@ -927,8 +1232,10 @@ class Store:
             conn.execute("UPDATE publication_snapshots SET enabled = ? WHERE publication_id = ?",
                          (1 if enabled else 0, publication_id))
 
-    def active_publication(self, report_id: str) -> dict | None:
-        row = self._q(
+    def active_publication(self, report_id: str, *,
+                           conn: sqlite3.Connection | None = None) -> dict | None:
+        query = conn.execute if conn is not None else self._q
+        row = query(
             "SELECT * FROM publication_snapshots WHERE report_id = ? AND active = 1"
             " ORDER BY created_at DESC LIMIT 1", (report_id,)).fetchone()
         if not row:
@@ -971,10 +1278,15 @@ class Store:
         return record
 
     def list_simulation_runs(self, report_id: str) -> list[dict]:
+        # 三次复审 R27：发布号/设计版按 run.snapshot_id 关联的**历史发布**补齐
+        # （LEFT JOIN，缺失留 None 占位），禁止拿当前设计版填旧运行。
         rows = self._q(
-            "SELECT run_id, snapshot_id, report_id, status, error, trigger_mode,"
-            " created_at, finished_at FROM simulation_runs"
-            " WHERE report_id = ? ORDER BY created_at DESC", (report_id,)).fetchall()
+            "SELECT sr.run_id, sr.snapshot_id, sr.report_id, sr.status, sr.error,"
+            " sr.trigger_mode, sr.created_at, sr.finished_at,"
+            " p.label AS label, p.design_version AS design_version"
+            " FROM simulation_runs sr"
+            " LEFT JOIN publication_snapshots p ON p.publication_id = sr.snapshot_id"
+            " WHERE sr.report_id = ? ORDER BY sr.created_at DESC", (report_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def list_requests_for_report(self, report_id: str) -> list[dict]:
@@ -1319,3 +1631,19 @@ class VersionConflict(RuntimeError):
         super().__init__(f"版本不一致：期望 v{expected}，当前 v{actual}")
         self.expected = expected
         self.actual = actual
+
+
+class RowVersionConflict(VersionConflict):
+    """M02：rowVersion（指针/锁定并发令牌）不一致。"""
+
+    def __init__(self, expected: int, actual: int) -> None:
+        super().__init__(expected, actual)
+        self.field = "rowVersion"
+
+
+class ReportStateConflict(RuntimeError):
+    """M01：草稿状态冲突（如 CONFIRMED 下首次保存）。"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.code = "REPORT_STATE_CONFLICT"

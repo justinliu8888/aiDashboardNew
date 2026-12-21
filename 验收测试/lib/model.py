@@ -153,6 +153,12 @@ def missing_evidence(cid: str, requirement: str, why: str) -> dict:
                        status=CHECK_EVIDENCE_MISSING, reason=why).to_dict()
 
 
+def value_equal(a, b) -> bool:
+    """共享等价比较公开入口（R26 口径：null≠0、类型严格、{value:x} 对称解包、
+    数组等长逐元素、对象按键集合、数值 1e-9 容差）。F07 起渲染全序列比对使用。"""
+    return _value_equal(a, b)
+
+
 def tail_diff_fail_index(a: list, b: list) -> int | None:
     """128点尾差检测：返回第一个不同索引；完全相同返回None。拒绝截断摘要。
 
@@ -177,13 +183,15 @@ def _value_equal(x, y) -> bool:
     - 数组逐元素且长度相等；普通对象按键集合深度比较；
     - 递归只沿字段/元素下降，无自引用分支。
     """
+    # 仅纯包装可归一化；name/unit等业务字段必须参与完整比较。
+    if isinstance(x, dict) and set(x) == {"value"}:
+        return _value_equal(x["value"], y)
+    if isinstance(y, dict) and set(y) == {"value"}:
+        return _value_equal(x, y["value"])
     if x is None or y is None:
         return x is None and y is None
     if isinstance(x, bool) or isinstance(y, bool):
         return x is y
-    if isinstance(x, dict) and isinstance(y, dict) \
-            and "value" in x and "value" in y:
-        return _value_equal(x.get("value"), y.get("value"))
     if isinstance(x, (int, float)) and isinstance(y, (int, float)):
         return abs(float(x) - float(y)) <= 1e-9
     if isinstance(x, dict) and isinstance(y, dict):
@@ -192,11 +200,6 @@ def _value_equal(x, y) -> bool:
         return all(_value_equal(x[k], y[k]) for k in x)
     if isinstance(x, list) and isinstance(y, list):
         return len(x) == len(y) and all(_value_equal(a, b) for a, b in zip(x, y))
-    # 单侧包装解包（series data 兼容形态）
-    if isinstance(x, dict) and set(x.keys()) == {"value"}:
-        return _value_equal(x["value"], y)
-    if isinstance(y, dict) and set(y.keys()) == {"value"}:
-        return _value_equal(x, y["value"])
     return x == y
 
 

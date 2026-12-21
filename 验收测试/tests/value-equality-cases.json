@@ -1,0 +1,13 @@
+[
+  {"name":"二维点阵相等","a":[[1,2],[3,4]],"b":[[1,2],[3,4]],"equal":true},
+  {"name":"二维尾点变化","a":[[1,2],[3,4]],"b":[[1,2],[3,5]],"equal":false},
+  {"name":"纯包装数组","a":{"value":[1,2]},"b":[1,2],"equal":true},
+  {"name":"纯包装null","a":{"value":null},"b":null,"equal":true},
+  {"name":"纯包装布尔","a":{"value":true},"b":true,"equal":true},
+  {"name":"分类变化","a":{"name":"甲","value":1},"b":{"name":"乙","value":1},"equal":false},
+  {"name":"单位变化","a":{"unit":"℃","value":1},"b":{"unit":"%","value":1},"equal":false},
+  {"name":"业务对象不能变标量","a":{"name":"甲","value":1},"b":1,"equal":false},
+  {"name":"普通对象键变化","a":{"a":1},"b":{"a":1,"b":2},"equal":false},
+  {"name":"布尔不是数值","a":true,"b":1,"equal":false},
+  {"name":"数字容差","a":1,"b":1.0000000001,"equal":true}
+]

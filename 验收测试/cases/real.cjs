@@ -80,7 +80,7 @@ async function applyVerified(page, results, label) {
   const out = await kit.applyPending(page);
   const receipt = out.responseReceipt || {};
   rec(results, `${label}.Apply真实响应回执（HTTP成功+proposal/revision一致）`,
-    out.httpOk === true
+    out.receiptVerified === true && out.httpOk === true
     && String(receipt.proposalId) === String(out.applied.proposalId)
     && Number(receipt.proposalRevision) === Number(out.applied.proposalRevision)
     && Number(receipt.appliedVersion) > 0,

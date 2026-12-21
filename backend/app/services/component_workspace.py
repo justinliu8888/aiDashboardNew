@@ -10,10 +10,21 @@ import json
 
 from typing import Any
 
-from app.storage.sqlite_store import Store, VersionConflict
+from app.storage.sqlite_store import (
+    ReportStateConflict,
+    RowVersionConflict,
+    Store,
+    VersionConflict,
+)
 from app.services import clock
-from app.services.component_contract import normalize_component
+from app.services.component_contract import (
+    apply_binding_cleanup,
+    normalize_component,
+    plan_binding_cleanup,
+    validate_full_definition,
+)
 from app.services.simulated_data import apply_supply_to_component
+from app.services.trial_service import canonical_sha256
 
 
 class WorkspaceService:
@@ -33,15 +44,21 @@ class WorkspaceService:
         return record
 
     def read_current(self, report_id: str, user: str | None = None) -> dict:
-        """一致读取当前版本与定义。"""
+        """一致读取当前版本与定义（M02：先读指针，再按**同一版本**取定义，
+        禁止“旧 revision + 新 definition”混读）。"""
         record = self.get_report(report_id, user)
-        definition = self.store.get_definition(report_id)
+        current = int(record["current_version"])
+        revision_row = self.store.get_design_revision(report_id, current) or {}
+        definition = revision_row.get("definition")
         return {
             "reportId": record["report_id"],
             "name": record["name"],
             "owner": record["owner"],
-            "version": int(record["current_version"]),
+            "version": current,
+            "rowVersion": int(record.get("row_version") or 1),
             "confirmed": bool(record["confirmed"]),
+            "settings": revision_row.get("settings"),
+            "schemaVersion": int(revision_row.get("schema_version") or 1),
             "template": definition or {},
         }
 
@@ -55,6 +72,351 @@ class WorkspaceService:
             raise TargetNotFound(report_id, target_id)
         state["target"] = normalize_component(component)
         return state
+
+    # ---------- M01/M02：统一保存（人工/恢复/应用共用同一写入实现） ----------
+
+    def save_draft(
+        self,
+        report_id: str,
+        *,
+        actor: str,
+        expected_revision: int,
+        expected_row_version: int,
+        definition: dict | None,
+        settings: dict | None = None,
+        request_id: str | None = None,
+        request_hash: str | None = None,
+        change_comment: str = "",
+        source: str = "manual",
+        schema_version: int | None = None,
+        restore_of_revision: int | None = None,
+        source_proposal_id: str | None = None,
+        binding_cleanup: dict | None = None,
+        settings_provided: bool | None = None,
+        legacy_request: bool = False,
+    ) -> dict:
+        """统一保存（20261216 任务书 §3.3 顺序，不可交换）。
+
+        1. 身份与当前权限；2. 回执优先（同键同内容原回执/异内容冲突）；
+        3. 首次请求的 revision/rowVersion/state 检查；4. 完整结构校验；
+        5. 规范化判等（同内容无供数变化不增版；显式恢复同内容也增版）；
+        6. 短事务：再查回执/权威状态 → 升版+依赖投影+回执同事务提交。
+        """
+        if not actor or not str(actor).strip():
+            raise ActorRequired()
+        record = self.get_report(report_id, actor)  # 当前权限
+        operation = "design.restore" if restore_of_revision is not None else "design.save"
+        resource_key = f"{report_id}:{restore_of_revision}" if restore_of_revision is not None \
+            else report_id
+        provided = settings is not None if settings_provided is None else settings_provided
+        # Only the legacy adapter's synthesized CAS token is excluded.
+        fingerprint = {
+            "expectedRevision": int(expected_revision),
+            "settingsProvided": provided,
+            "settings": settings,
+            "definition": definition,
+            "restoreOfRevision": restore_of_revision,
+            "changeComment": change_comment,
+            "bindingCleanup": binding_cleanup,
+        }
+        if not legacy_request:
+            fingerprint["expectedRowVersion"] = int(expected_row_version)
+        request_hash = request_hash or canonical_sha256(fingerprint)
+
+        # ---- 2. 回执优先于首次提交条件 ----
+        if request_id:
+            receipt = self.store.get_write_receipt(actor, operation, resource_key, request_id)
+            if receipt is not None:
+                if receipt["request_hash"] != request_hash:
+                    raise IdempotencyConflict(
+                        "同一 requestId 已绑定其他请求内容，拒绝重复使用")
+                result = dict(receipt["result"] or {})
+                result["replayed"] = True
+                return result
+
+        # ---- 3. 首次请求的版本/令牌/状态检查 ----
+        # 并发特例（任务书 §3.3）：外层回执未命中后另一相同请求可能已提交——
+        # 返回冲突前先做受保护的回执核对，命中同键同内容则返回原回执。
+        current = int(record["current_version"])
+        row_version = int(record.get("row_version") or 1)
+        stale = (expected_revision != current or expected_row_version != row_version
+                 or bool(record["confirmed"]))
+        if stale and request_id:
+            racing = self.store.get_write_receipt(actor, operation, resource_key, request_id)
+            if racing is not None and racing["request_hash"] == request_hash:
+                result = dict(racing["result"] or {})
+                result["replayed"] = True
+                return result
+        if expected_revision != current:
+            raise VersionConflict(expected=int(expected_revision), actual=current)
+        if expected_row_version != row_version:
+            raise RowVersionConflict(expected=int(expected_row_version),
+                                     actual=row_version)
+        if bool(record["confirmed"]):
+            raise ReportStateConflict("当前模板已确认锁定，首次保存被拒绝；请先解锁")
+
+        # ---- 恢复来源校验（先于结构校验：来源不存在拒绝，不信任客户端内容）----
+        carried_previews: list[dict] = []
+        if restore_of_revision is not None:
+            source_revision = self.store.get_design_revision(report_id, int(restore_of_revision))
+            if source_revision is None:
+                raise SourceRevisionNotFound(report_id, int(restore_of_revision))
+            if (definition is not None and definition != source_revision.get("definition")) \
+                    or (provided and settings != source_revision.get("settings")):
+                issue = {"severity": "ERROR", "path": "definition", "code": "REPORT_SCHEMA_INVALID",
+                         "message": "恢复内容与服务端来源修订不一致"}
+                raise SchemaInvalid([issue], [issue])
+            definition = source_revision.get("definition") or {}
+            settings = source_revision.get("settings")
+            schema_version = int(source_revision.get("schema_version") or 1)
+            # A3（20261217 补修）：统一保存的恢复分支同样按来源版本解析**当时
+            # 有效**（直接写入+继承）的供数关联，并与升版同一事务落库。
+            carried_previews = self._resolve_source_previews(
+                report_id, int(restore_of_revision))
+
+        # 一致读取当前权威定义（M02/A3）：供 previous 对照与判等复用，
+        # 同一修订内不混读指针与定义。
+        current_definition = self.store.get_definition(report_id, current) or {}
+        current_revision_row = self.store.get_design_revision(report_id, current)
+        current_settings = (current_revision_row or {}).get("settings")
+        if schema_version is None:
+            schema_version = int((current_revision_row or {}).get("schema_version") or 1)
+        effective_settings = settings if provided or restore_of_revision is not None else current_settings
+
+        # ---- 4. 完整结构校验（ERROR 拒绝；WARNING 允许草稿）----
+        issues = validate_full_definition(definition, settings=effective_settings,
+                                          previous_definition=current_definition)
+        errors = [i for i in issues if i.get("severity") == "ERROR"]
+        if errors:
+            raise SchemaInvalid(errors, issues)
+
+        # ---- 5. 规范化判等：同内容无供数变化不增版（显式恢复例外）----
+        # A2：旧协议不提供 settings 时保留当前设置（缺省≠显式修改）。
+        content_hash = canonical_sha256({"settings": effective_settings or {},
+                                         "definition": definition})
+        same_content = (
+            restore_of_revision is None
+            and canonical_sha256({"settings": current_settings or {},
+                                  "definition": current_definition}) == content_hash
+        )
+        now_iso = clock.iso(clock.now())
+        if same_content:
+            # A2（20261217 补修）：无变化路径同样进入短事务——复核权限/回执/
+            # 版本/锁定后再写回执，不绕过并发与状态保护。
+            result = {
+                "reportId": report_id, "revision": current, "rowVersion": row_version,
+                "changed": False, "contentHash": content_hash,
+                "issues": [i for i in issues if i.get("severity") == "WARNING"],
+            }
+            with self.store.transaction() as conn:
+                if request_id:
+                    tx_receipt = self.store.get_write_receipt(
+                        actor, operation, resource_key, request_id)
+                    if tx_receipt is not None:
+                        if tx_receipt["request_hash"] != request_hash:
+                            raise IdempotencyConflict(
+                                "同一 requestId 已绑定其他请求内容，拒绝重复使用")
+                        replayed = dict(tx_receipt["result"] or {})
+                        replayed["replayed"] = True
+                        return replayed
+                state_row = conn.execute(
+                    "SELECT current_version, row_version, confirmed FROM reports"
+                    " WHERE report_id = ?", (report_id,)).fetchone()
+                if state_row is None \
+                        or int(state_row["current_version"]) != int(expected_revision) \
+                        or int(state_row["row_version"] or 1) != int(expected_row_version) \
+                        or bool(state_row["confirmed"]):
+                    raise VersionConflict(expected=int(expected_revision),
+                                          actual=int(state_row["current_version"])
+                                          if state_row else -1)
+                if request_id:
+                    self.store.record_write_receipt(
+                        actor, operation, resource_key, request_id, request_hash,
+                        result, current, now_iso, conn=conn)
+            return result
+
+        # ---- 绑定清理计划（M08）：未确认必拒；确认绑定本轮基线与内容 ----
+        cleanup_plan = plan_binding_cleanup(
+            {"sections": current_definition.get("sections") or []},
+            {"sections": definition.get("sections") or []},
+            base_revision=int(expected_revision), row_version=int(expected_row_version),
+            candidate_hash=content_hash,
+        )
+        # A5（20261217 补修）：计划绑定 actor/report/基线/令牌/候选哈希，
+        # 任一变化须重新确认。
+        cleanup_plan["actor"] = actor
+        cleanup_plan["reportId"] = report_id
+        cleanup_plan["rowVersion"] = int(expected_row_version)
+        cleanup_plan["owners"] = sorted({item.get("ownerId")
+                                         for item in cleanup_plan["items"]})
+        # 二次补修第3关：服务端重算稳定 planId（绑定 actor/report/基线/令牌/候选/影响）
+        from app.services.trial_service import canonical_sha256 as _cs
+        cleanup_plan["planId"] = _cs({
+            "actor": actor, "reportId": report_id,
+            "baseRevision": cleanup_plan["baseRevision"],
+            "rowVersion": cleanup_plan["rowVersion"],
+            "candidateHash": cleanup_plan["candidateHash"],
+            "items": sorted(cleanup_plan["items"], key=lambda i: (
+                str(i.get("ownerId")), str(i.get("slotId") or ""), str(i.get("kind"))))})
+        if cleanup_plan["required"]:
+            # 第1关（20261217 四项复审）：只有 JSON 布尔 true 才是确认。
+            # 字符串 "false"/"true"、数字 1 不得解析为授权；布尔 false 未确认。
+            if not binding_cleanup or binding_cleanup.get("confirmed") is not True:
+                raise CleanupRequired(cleanup_plan)
+            # 二次补修第4关：只推进 rowVersion（confirm/reopen）也使旧计划失效——
+            # 原 rowVersion 进入计划绑定；用最新 CAS 令牌提交旧计划必须 409。
+            if binding_cleanup.get("planId") != cleanup_plan.get("planId"):
+                raise CleanupStale(
+                    "清理确认的 planId 已过时，请按最新影响清单重新确认")
+            if (binding_cleanup.get("actor") != actor
+                    or binding_cleanup.get("baseRevision") != int(expected_revision)
+                    or binding_cleanup.get("rowVersion") != int(expected_row_version)
+                    or binding_cleanup.get("candidateHash") != content_hash):
+                raise CleanupStale(
+                    "清理确认与当前基线/令牌/候选内容不匹配，请按最新影响清单重新确认")
+            definition, detached = apply_binding_cleanup(definition, cleanup_plan)
+            # detached 已由 apply_binding_cleanup 单点写入 definition（A5）；
+            # 此处仅因清理改变内容而重算哈希。
+            if detached:
+                definition = dict(definition)
+                content_hash = canonical_sha256({"settings": effective_settings or {},
+                                                 "definition": definition})
+        # Pending-cleanup exceptions are valid only before confirmation.
+        issues = validate_full_definition(definition, settings=effective_settings)
+        errors = [i for i in issues if i.get("severity") == "ERROR"]
+        if errors:
+            raise SchemaInvalid(errors, issues)
+
+        # ---- 6. 短写事务：回执/权威状态再查 → 升版+依赖+回执 ----
+        with self.store.transaction() as conn:
+            if request_id:
+                tx_receipt = self.store.get_write_receipt(
+                    actor, operation, resource_key, request_id)
+                if tx_receipt is not None:
+                    if tx_receipt["request_hash"] != request_hash:
+                        raise IdempotencyConflict(
+                            "同一 requestId 已绑定其他请求内容，拒绝重复使用")
+                    result = dict(tx_receipt["result"] or {})
+                    result["replayed"] = True
+                    return result
+            state_row = conn.execute(
+                "SELECT current_version, row_version, confirmed FROM reports"
+                " WHERE report_id = ?", (report_id,)).fetchone()
+            if state_row is None or int(state_row["current_version"]) != int(expected_revision) \
+                    or int(state_row["row_version"] or 1) != int(expected_row_version) \
+                    or bool(state_row["confirmed"]):
+                raise VersionConflict(expected=int(expected_revision),
+                                      actual=int(state_row["current_version"]) if state_row else -1)
+            revision = self.store.commit_version(
+                report_id, definition, change_comment, source, now_iso,
+                expected_version=int(expected_revision), conn=conn,
+                settings=effective_settings, schema_version=int(schema_version),
+                content_hash=content_hash, restored_from=restore_of_revision,
+                source_proposal=source_proposal_id, request_id=request_id,
+                expected_row_version=int(expected_row_version),
+            )
+            new_row_version = revision and int(
+                conn.execute("SELECT row_version FROM reports WHERE report_id = ?",
+                             (report_id,)).fetchone()["row_version"])
+            self.store.replace_dependencies(
+                report_id, revision, self._dependency_rows(definition), now_iso, conn=conn)
+            if restore_of_revision is not None:
+                for row in carried_previews:
+                    self._record_carried_preview(report_id, revision, row, now_iso, conn=conn)
+            result = {
+                "reportId": report_id, "revision": revision,
+                "rowVersion": new_row_version, "changed": True,
+                "contentHash": content_hash, "restoredFrom": restore_of_revision,
+                "issues": [i for i in issues if i.get("severity") == "WARNING"],
+            }
+            if request_id:
+                self.store.record_write_receipt(
+                    actor, operation, resource_key, request_id, request_hash,
+                    result, revision, now_iso, conn=conn)
+            return result
+
+    def _dependency_rows(self, definition: dict) -> list[dict]:
+        """依赖投影（可重建）：目录引用来自 dataBindings.inputs。"""
+        rows: list[dict] = []
+        for section in definition.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            owner_id = str(section.get("id") or "")
+            bindings = section.get("dataBindings") or {}
+            for input_row in bindings.get("inputs") or []:
+                if isinstance(input_row, dict) and input_row.get("catalogId"):
+                    rows.append({"ownerId": owner_id, "type": "CATALOG",
+                                 "key": str(input_row["catalogId"]),
+                                 "version": input_row.get("catalogVersion"),
+                                 "hash": input_row.get("contractHash")})
+        heading = definition.get("heading")
+        if isinstance(heading, dict):
+            for input_row in ((heading.get("dataBindings") or {}).get("inputs")) or []:
+                if isinstance(input_row, dict) and input_row.get("catalogId"):
+                    rows.append({"ownerId": str(heading.get("id") or HEADING_OWNER_ID),
+                                 "type": "CATALOG", "key": str(input_row["catalogId"]),
+                                 "version": input_row.get("catalogVersion"),
+                                 "hash": input_row.get("contractHash")})
+        return rows
+
+    def confirm_draft(self, report_id: str, *, actor: str, expected_row_version: int,
+                      request_id: str | None = None, request_hash: str | None = None) -> dict:
+        return self._set_draft_state_with_receipt(
+            report_id, actor=actor, confirmed=True,
+            expected_row_version=expected_row_version,
+            request_id=request_id, request_hash=request_hash)
+
+    def reopen_draft(self, report_id: str, *, actor: str, expected_row_version: int,
+                     request_id: str | None = None, request_hash: str | None = None) -> dict:
+        return self._set_draft_state_with_receipt(
+            report_id, actor=actor, confirmed=False,
+            expected_row_version=expected_row_version,
+            request_id=request_id, request_hash=request_hash)
+
+    def _set_draft_state_with_receipt(
+        self, report_id: str, *, actor: str, confirmed: bool,
+        expected_row_version: int, request_id: str | None,
+        request_hash: str | None,
+    ) -> dict:
+        """确认/解锁：只推进 rowVersion，不新增内容修订（M02）；同 request 重放
+        返回原结果。"""
+        if not actor or not str(actor).strip():
+            raise ActorRequired()
+        self.get_report(report_id, actor)
+        operation = "design.confirm" if confirmed else "design.reopen"
+        request_hash = request_hash or canonical_sha256(
+            {"expectedRowVersion": int(expected_row_version), "confirmed": confirmed})
+        if request_id:
+            receipt = self.store.get_write_receipt(actor, operation, report_id, request_id)
+            if receipt is not None:
+                if receipt["request_hash"] != request_hash:
+                    raise IdempotencyConflict("同一 requestId 已绑定其他请求内容")
+                result = dict(receipt["result"] or {})
+                result["replayed"] = True
+                return result
+        now_iso = clock.iso(clock.now())
+        with self.store.transaction() as conn:
+            if request_id:
+                tx_receipt = self.store.get_write_receipt(actor, operation, report_id, request_id)
+                if tx_receipt is not None:
+                    if tx_receipt["request_hash"] != request_hash:
+                        raise IdempotencyConflict("同一 requestId 已绑定其他请求内容")
+                    result = dict(tx_receipt["result"] or {})
+                    result["replayed"] = True
+                    return result
+            record = self.store.set_draft_state(
+                report_id, confirmed, now_iso, expected_row_version=int(expected_row_version),
+                conn=conn)
+            result = {
+                "reportId": report_id,
+                "state": "CONFIRMED" if confirmed else "EDITABLE",
+                "rowVersion": int(record.get("row_version") or 1),
+            }
+            if request_id:
+                self.store.record_write_receipt(
+                    actor, operation, report_id, request_id, request_hash,
+                    result, None, now_iso, conn=conn)
+            return result
 
     # ---------- 写 ----------
 
@@ -110,7 +472,12 @@ class WorkspaceService:
 
         对来源版本定义里的每个组件取 ≤来源版本 的最近关联——直接写入与沿旧
         版本继承的都算（如 v2 写 A、v3 只改 B，则 A 在 v3 的有效供数来自 v2）。
+        A3（20261217 补修）：最近关联的组件哈希必须与来源版本中该组件的内容
+        哈希一致（双方都有哈希时）；不一致继续向更早版本回溯，避免把内容
+        不同的关联错当"当时有效"。
         """
+        from app.services.component_contract import normalize_component
+        from app.services.trial_service import canonical_sha256 as _csha
         definition = self.store.get_definition(report_id, int(from_version)) or {}
         resolved: list[dict] = []
         seen: set[str] = set()
@@ -121,8 +488,8 @@ class WorkspaceService:
             if target in seen:
                 continue
             seen.add(target)
-            link = self.store.latest_version_preview_at_or_before(
-                report_id, target, int(from_version))
+            source_hash = _csha(normalize_component(section))
+            link = self._preview_for_version(report_id, target, int(from_version), source_hash)
             if link is not None and link.get("supply_id"):
                 resolved.append(link)
         return resolved
@@ -318,11 +685,24 @@ class WorkspaceService:
             receipt_id = f"rcpt-{uuid.uuid4().hex[:12]}"
             result_version = int(base_version)
             if changed:
+                # 二次补修第2关：Apply 从基线**完整快照**出发——settings 与
+                # schemaVersion 从基线修订继承（候选不携带），依赖按最终定义重算。
+                base_revision_row = self.store.get_design_revision(report_id, int(base_version))
+                base_settings = (base_revision_row or {}).get("settings")
+                base_schema_version = int((base_revision_row or {}).get("schema_version") or 1)
+                applied_content_hash = canonical_sha256({
+                    "settings": base_settings or {}, "definition": new_template})
                 result_version = self.store.commit_version(
                     report_id, new_template,
                     f"应用展示草案 {proposal_id} r{revision}：{revision_row.get('summary') or ''}",
                     "proposal_apply", now_iso, expected_version=base_version, conn=conn,
+                    settings=base_settings, schema_version=base_schema_version,
+                    content_hash=applied_content_hash, source_proposal=proposal_id,
+                    request_id=None,
                 )
+                self.store.replace_dependencies(
+                    report_id, result_version, self._dependency_rows(new_template),
+                    now_iso, conn=conn)
                 if supply is not None:
                     # 供数记录原地关联结果版本：同一数据身份只保留一条记录。
                     self.store.link_supply_to_version(supply["supply_id"], result_version, conn=conn)
@@ -685,46 +1065,58 @@ class WorkspaceService:
             "supply": _public_supply(supply),
         }
 
-    def _current_target_hashes(self, report_id: str) -> dict[str, str]:
+    def _current_target_hashes(self, report_id: str, definition: dict | None = None) -> dict[str, str]:
         """当前定义中各目标组件的规范化内容哈希（哈希感知供数选择用）。"""
         from app.services.trial_service import canonical_sha256
-        definition = self.store.get_definition(report_id) or {}
+        if definition is None:
+            definition = self.store.get_definition(report_id) or {}
         hashes: dict[str, str] = {}
         for section in definition.get("sections") or []:
             if isinstance(section, dict) and section.get("id"):
                 hashes[str(section["id"])] = canonical_sha256(normalize_component(section))
         return hashes
 
-    def _pick_previews_for_current(self, report_id: str, version: int) -> list[dict]:
+    def _preview_for_version(self, report_id: str, target_id: str,
+                             version: int, component_hash: str | None) -> dict | None:
+        # A restore cuts off the discarded branch even when component hashes match.
+        while version >= 1:
+            link = self.store.latest_version_preview_at_or_before(
+                report_id, target_id, version, component_hash=component_hash)
+            boundary = self.store.latest_restore_at_or_before(report_id, version)
+            if boundary is None or (link and int(link["version"]) >= int(boundary["version"])):
+                return link
+            source = int(boundary["restored_from"])
+            if source >= int(boundary["version"]):
+                return None
+            version = source
+        return None
+
+    def _pick_previews_for_current(self, report_id: str, version: int,
+                                   definition: dict | None = None) -> list[dict]:
         """哈希感知的逐目标凭据选择（复审第九轮 C）。
 
         每个目标优先取 ≤version 中**内容哈希与当前定义一致**的最新关联；
         没有哈希匹配时回退到无哈希的旧数据关联；哈希不同（如恢复旧设计后
         目标内容回到旧版）绝不继承较新版本的凭据。
         """
-        hashes = self._current_target_hashes(report_id)
-        rows = self.store.list_version_previews_at_or_before(report_id, version)
-        picked: dict[str, dict] = {}
-        for row in rows:  # 已按 version DESC
-            target = str(row["target_id"])
-            if target in picked:
-                continue
-            row_hash = row.get("component_hash")
-            if row_hash and row_hash == hashes.get(target):
-                picked[target] = row
-            elif not row_hash and target not in picked:
-                picked[target] = row  # 旧数据无哈希：保留原继承语义
-        return list(picked.values())
+        hashes = self._current_target_hashes(report_id, definition)
+        picked = []
+        for target, component_hash in hashes.items():
+            row = self._preview_for_version(report_id, target, version, component_hash)
+            if row is not None:
+                picked.append(row)
+        return picked
 
-    def applied_previews(self, report_id: str, user: str | None = None) -> dict:
+    def applied_previews(self, report_id: str, user: str | None = None,
+                         *, snapshot: dict | None = None) -> dict:
         """§3.6/A4.3：当前版本按 targetId 的已应用预览凭据（公开 proof + 物化载荷）。
 
         其他组件未变时凭据沿旧版本继承；恢复旧设计后按**恢复来源版本**的
         内容哈希核对，不继承较新版本的凭据（复审第九轮 C）。
         """
-        record = self.get_report(report_id, user)
-        version = int(record["current_version"])
-        rows = self._pick_previews_for_current(report_id, version)
+        state = snapshot if snapshot is not None else self.read_current(report_id, user)
+        version = int(state["version"])
+        rows = self._pick_previews_for_current(report_id, version, state["template"])
         result: dict[str, dict] = {}
         for row in rows:
             result[str(row["target_id"])] = {
@@ -738,7 +1130,8 @@ class WorkspaceService:
             }
         return result
 
-    def applied_supply(self, report_id: str, target_id: str) -> dict | None:
+    def applied_supply(self, report_id: str, target_id: str,
+                       *, snapshot: dict | None = None) -> dict | None:
         """当前版本下目标组件的供数记录（刷新恢复用，公共字段形状）。
 
         A4.3：优先走 (reportId, version≤current, targetId) 不可变凭据关联，
@@ -746,15 +1139,18 @@ class WorkspaceService:
         不按「当前版本之前最近一条」回填）；仅在没有关联的旧数据上回退到
         可变的 ``supply_records.result_version``。
         """
-        record = self.get_report(report_id)
-        version = int(record["current_version"])
-        link = self.store.latest_version_preview_at_or_before(
-            report_id, target_id, version,
-            component_hash=self._current_target_hashes(report_id).get(str(target_id)))
+        state = snapshot if snapshot is not None else self.read_current(report_id)
+        version = int(state["version"])
+        hashes = self._current_target_hashes(report_id, state["template"])
+        if str(target_id) not in hashes:
+            return None
+        link = self._preview_for_version(report_id, target_id, version, hashes[str(target_id)])
         if link is not None and link.get("supply_id"):
             supply = self.store.get_supply(link["supply_id"])
             if supply is not None:
                 return _public_supply(supply)
+        if self.store.latest_restore_at_or_before(report_id, version) is not None:
+            return None
         supply = self.store.supply_for_target_version(report_id, target_id, version)
         return _public_supply(supply)
 
@@ -836,6 +1232,55 @@ def _public_supply(supply: dict | None) -> dict | None:
         "generatorVersion": supply.get("generator_version") or supply.get("generatorVersion"),
         "simulated": True,
     }
+
+
+class ActorRequired(ValueError):
+    """M03：空身份拒绝（AccessContext.actor 缺失）。"""
+
+
+class IdempotencyConflict(RuntimeError):
+    """M01：同键异内容拒绝。"""
+
+    code = "IDEMPOTENCY_CONFLICT"
+
+
+class SchemaInvalid(RuntimeError):
+    """M09：结构错误（422，无写）。携带完整 issues。"""
+
+    code = "REPORT_SCHEMA_INVALID"
+
+    def __init__(self, errors: list[dict], issues: list[dict]) -> None:
+        super().__init__("；".join(e.get("message") or "" for e in errors[:5]))
+        self.errors = errors
+        self.issues = issues
+
+
+class CleanupRequired(RuntimeError):
+    """M08：存在需清理的绑定影响且未确认。携带清理计划。"""
+
+    code = "BINDING_CLEANUP_REQUIRED"
+
+    def __init__(self, plan: dict) -> None:
+        super().__init__("存在需清理的绑定影响，请确认清理计划后重新保存")
+        self.plan = plan
+
+
+class CleanupStale(RuntimeError):
+    """M08：清理确认与当前基线/候选不匹配（409）。"""
+
+    code = "BINDING_CLEANUP_STALE"
+
+
+class SourceRevisionNotFound(KeyError):
+    """M02：恢复来源修订不存在（404）。"""
+
+    code = "REPORT_NOT_FOUND"
+
+    def __init__(self, report_id: str, revision: int) -> None:
+        super().__init__(f"恢复来源修订不存在：{report_id} v{revision}")
+
+
+HEADING_OWNER_ID = "report-document-heading"
 
 
 class ReportNotFound(KeyError):

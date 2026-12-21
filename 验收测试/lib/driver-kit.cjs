@@ -3,6 +3,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { strictValueEqual, strictSeqEqual, effectiveSeriesColor, isExplicitRed, RED_SET } = require('./assertions.cjs');
 
 function argOf(name, def) {
   const i = process.argv.indexOf(name);
@@ -52,38 +53,6 @@ async function waitFor(fn, timeout = 20000, interval = 250, { what = '条件', r
     }
     await new Promise(r => setTimeout(r, interval));
   }
-}
-
-// 严格值等价（T10）：null≠0；字符串'1'≠数值1；{value:x}取value字段后同规则。
-function strictValueEqual(x, y) {
-  if (x === null || x === undefined) return y === null || y === undefined;
-  if (y === null || y === undefined) return false;
-  if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 1e-9;
-  if (typeof x !== typeof y) return false;
-  if (typeof x === 'object') {
-    const xv = (x && x.value !== undefined) ? x.value : x;
-    const yv = (y && y.value !== undefined) ? y.value : y;
-    return strictValueEqual(xv, yv);
-  }
-  return x === y;
-}
-function strictSeqEqual(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!strictValueEqual(a[i], b[i])) return false;
-  return true;
-}
-// 生效颜色解析（T05）：series上 itemStyle.color 优先，其次 lineStyle.color，其次全局色。
-function effectiveSeriesColor(series, globalColor) {
-  if (!series || typeof series !== 'object') return globalColor || null;
-  return (series.itemStyle && series.itemStyle.color) || (series.lineStyle && series.lineStyle.color)
-    || globalColor || null;
-}
-const RED_SET = new Set(['#ff0000', '#ff5c5c', 'red', '#f00', '#e74c3c']);
-function isExplicitRed(color, legalSet) {
-  if (!color) return false;
-  const c = String(color).toLowerCase();
-  if (legalSet && legalSet.size) return legalSet.has(c);
-  return RED_SET.has(c);
 }
 
 const consoleErrors = [];
@@ -169,33 +138,55 @@ async function fetchPending(page) {
 // - 点击前注册 /proposals/{id}/apply 响应监听，关联本次请求的HTTP状态与JSON回执；
 // - 权威GET读回版本；负例（409/旧修订/响应缺失）原样返回事实，不判成功。
 // 返回：{applied(提交前草案), httpOk, httpStatus, responseReceipt, reportVersionAfter}
-async function applyPending(page, timeout = 20000) {
+async function applyPending(page, timeout = 20000, { onPreview } = {}) {
   const before = await fetchPending(page);
   if (!before) throw new WaitTimeoutError('应用前应存在待确认草案', 5000, null);
   const rid = await activeId(page);
+  const reportBefore = await api('GET', `/api/reports/${rid}`);
+  const expectedUrl = `${BASE()}/api/reports/${encodeURIComponent(rid)}/component/proposals/${encodeURIComponent(before.proposalId)}/apply`;
   let applyResponse = null;
+  const receiptMatches = receipt => receipt && receipt.proposalId === before.proposalId
+    && Number(receipt.proposalRevision) === Number(before.proposalRevision)
+    && receipt.appliedVersion > 0 && typeof receipt.changed === 'boolean';
   const onResponse = async (resp) => {
     try {
-      if (resp.url().includes(`/component/proposals/${before.proposalId}/apply`)) {
+      const request = resp.request();
+      const payload = request.method() === 'POST' ? request.postDataJSON() : null;
+      if (resp.url() === expectedUrl && payload
+          && Number(payload.proposalRevision) === Number(before.proposalRevision)
+          && Number(payload.baseVersion) === Number(before.baseVersion)) {
         const body = await resp.json().catch(() => null);
         applyResponse = { status: resp.status(), body };
       }
     } catch (e) { /* 响应读取失败原样保留 */ }
   };
   page.on('response', onResponse);
-  await page.click('[data-assistant-action="review"]');
-  await page.waitForSelector('#assistant-display-preview', { timeout: 15000 });
-  await page.click('[data-assistant-action="apply-display"]');
-  await page.waitForSelector('#overlay', { state: 'hidden', timeout });
-  await waitFor(async () => (applyResponse !== null ? true : null), timeout, 100,
-    { what: `apply响应（${before.proposalId} r${before.proposalRevision}）`, required: true });
-  page.removeListener('response', onResponse);
+  try {
+    await page.click('[data-assistant-action="review"]');
+    await page.waitForSelector('#assistant-display-preview', { timeout: 15000 });
+    if (onPreview) await onPreview();
+    await page.click('[data-assistant-action="apply-display"]');
+    await waitFor(async () => applyResponse !== null, timeout, Math.min(100, timeout));
+    if (applyResponse && applyResponse.status >= 200 && applyResponse.status < 300 && receiptMatches(applyResponse.body)) {
+      await page.waitForSelector('#overlay', { state: 'hidden', timeout });
+    }
+  } finally {
+    page.removeListener('response', onResponse);
+  }
   const afterReport = await api('GET', `/api/reports/${rid}`);
+  const receipt = applyResponse ? applyResponse.body : null;
+  const httpOk = !!applyResponse && applyResponse.status >= 200 && applyResponse.status < 300;
+  const receiptVerified = !!(httpOk && receiptMatches(receipt)
+    && receipt.appliedVersion === afterReport.version
+    && (receipt.changed ? afterReport.version > reportBefore.version : afterReport.version === reportBefore.version));
   return {
     applied: before,
-    httpOk: !!applyResponse && applyResponse.status >= 200 && applyResponse.status < 300,
+    httpOk,
     httpStatus: applyResponse ? applyResponse.status : null,
-    responseReceipt: applyResponse ? (applyResponse.body || {}) : null,
+    responseReceipt: receipt,
+    responseTimedOut: !applyResponse,
+    receiptVerified,
+    reportVersionBefore: reportBefore.version,
     reportVersionAfter: afterReport.version,
   };
 }

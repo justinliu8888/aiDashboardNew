@@ -1,15 +1,21 @@
 // 验收测试共享断言模块（20261215测试Prompt B/C）：纯函数，不启动浏览器/模型。
 // 从 quick/real/focus 共用；由 验收测试/tests/assertions.test.cjs 以真实坏样本挑战。
 'use strict';
+// 与产品使用同一份ECharts颜色解析，接受等价CSS编码，不引入独立颜色白名单。
+const colorParser = require('../../frontend/assets/echarts.min.js').color;
 
 // ---- 值等价（T10/R26）：结构化递归，终止基例明确 ----
 // 规则冻结：
 //  - null 与 undefined 严格区分（0/null/缺失 三者互不相等）；
 //  - 数字按 1e-9 容差；字符串/布尔严格；
-//  - {value:x} 包装对象对称解包（包装 vs 标量按解包后比较）；
+//  - 仅纯 {value:x} 包装对象对称解包；含name/unit等字段的业务对象完整比较；
 //  - 数组逐元素（长度必须相等）；普通对象按键集合深度比较；
 //  - 递归只沿字段/元素下降，不存在自引用分支（数据快照不含环）。
 function strictValueEqual(x, y) {
+  const wrapper = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+    && Object.keys(v).length === 1 && Object.prototype.hasOwnProperty.call(v, 'value');
+  if (wrapper(x)) return strictValueEqual(x.value, y);
+  if (wrapper(y)) return strictValueEqual(x, y.value);
   if (x === null) return y === null;
   if (y === null) return false;
   if (x === undefined) return y === undefined;
@@ -19,20 +25,8 @@ function strictValueEqual(x, y) {
     for (let i = 0; i < x.length; i++) if (!strictValueEqual(x[i], y[i])) return false;
     return true;
   }
-  // 包装解包：双方均为对象时对称解包 {value}
-  if (x && typeof x === 'object' && y && typeof y === 'object'
-      && Object.prototype.hasOwnProperty.call(x, 'value') && Object.prototype.hasOwnProperty.call(y, 'value')) {
-    return strictValueEqual(x.value, y.value);
-  }
   if (typeof x === 'number' && typeof y === 'number') return Math.abs(x - y) <= 1e-9;
   if (typeof x !== typeof y) {
-    // 包装 vs 标量：单侧 {value} 允许解包后比较（series data 兼容形态）
-    if (x && typeof x === 'object' && Object.prototype.hasOwnProperty.call(x, 'value')) {
-      return strictValueEqual(x.value, y);
-    }
-    if (y && typeof y === 'object' && Object.prototype.hasOwnProperty.call(y, 'value')) {
-      return strictValueEqual(x, y.value);
-    }
     return false;
   }
   if (typeof x === 'object') {
@@ -45,19 +39,29 @@ function strictValueEqual(x, y) {
 }
 
 function strictSeqEqual(a, b) {
-  return strictValueEqual(a, b);
+  return Array.isArray(a) && Array.isArray(b) && strictValueEqual(a, b);
 }
 
 // ---- 红色语义（R25/R27）：按色相判断“红色”语义，不设私设色号集合 ----
-// r 显著大于 g/b 即为红语义（含 #ff0000/#e02020/#ff5c5c 等）；透明/灰阶不成立。
+// 自动验收采用保守HSV红色区域；邻近橙/品红的边界返回null，留待人工复核。
+// 这是验收判据，不限制产品选色或智能体能力。
 function isRedHue(color) {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(String(color || ''));
-  if (!m) return false;
-  const n = parseInt(m[1], 16);
-  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-  return r >= 120 && r > g * 1.4 && r > b * 1.4;
+  if (!color || color === 'transparent') return false;
+  if (typeof color !== 'string') return null;
+  const rgba = colorParser.parse(color.trim().toLowerCase());
+  if (!rgba) return null;
+  const [r, g, b, alpha] = rgba;
+  if (alpha === 0) return false;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+  if (!delta || max === 0) return false;
+  if (alpha < 0.5 || delta / max < 0.35 || max < 38) return null;
+  let hue = max === r ? (g - b) / delta : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  hue = (hue * 60 + 360) % 360;
+  if (hue <= 15 || hue >= 345) return true;
+  if (hue < 25 || hue > 335) return null;
+  return false;
 }
-const RED_SET = new Set(['#ff0000', '#ff5c5c', 'red', '#f00', '#e74c3c']);   // 仅“明确#ff0000”类输入的精确比较用
+const RED_SET = new Set(['#ff0000', '#ff5c5c', 'red', '#f00', '#e74c3c']); // 旧显式集合接口兼容；语义颜色使用isRedHue。
 function isExplicitRed(color, legalSet) {
   if (!color) return false;
   const c = String(color).toLowerCase();
@@ -83,13 +87,6 @@ function effectiveSymbolFillColor(series) {
 // 兼容保留（语义=线主体色）；新断言请用上面两个分读函数。
 function effectiveSeriesColor(series, globalColor) {
   return effectiveLineStrokeColor(series, globalColor);
-}
-
-// ---- 生效颜色（T05）：itemStyle.color 优先 → lineStyle.color → 全局色 ----
-function effectiveSeriesColor(series, globalColor) {
-  if (!series || typeof series !== 'object') return globalColor || null;
-  return (series.itemStyle && series.itemStyle.color) || (series.lineStyle && series.lineStyle.color)
-    || globalColor || null;
 }
 
 // ---- 红色判定：精确#ff0000或冻结合法集合；拒绝宽泛/#ff/ ----
@@ -151,7 +148,18 @@ function m8Judge(baseline, after) {
       const bData = (bo.series || []).map(s2 => s2.data), aData = (ao.series || []).map(s2 => s2.data);
       return strictValueEqual(bx, ax) && strictValueEqual(bData, aData);
     })(),
-    noteBlk2Unchanged: JSON.stringify(blk2a) === JSON.stringify(blk2b),
+    noteBlk2Unchanged: (function () {
+      // 整体字号是获准修改；第二段内容/身份/其他样式仍须保持。
+      const withoutFont = block => {
+        const copy = JSON.parse(JSON.stringify(block));
+        if (copy.style) {
+          delete copy.style.fontSize;
+          if (!Object.keys(copy.style).length) delete copy.style;
+        }
+        return copy;
+      };
+      return strictValueEqual(withoutFont(blk2a), withoutFont(blk2b));
+    })(),
   };
 }
 

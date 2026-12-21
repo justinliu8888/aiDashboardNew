@@ -123,8 +123,11 @@ def free_port() -> int:
 
 
 @pytest.fixture()
-def render_service(tmp_path):
+def render_service(tmp_path, monkeypatch):
     """进程内启动隔离 FastAPI 服务（同 test_trial_renderer 模式）：静态前端+API+独立Settings。"""
+    # 夹具自足（20261220 E2）：先于 app.main 导入——main 模块级 create_app() 会读环境
+    monkeypatch.setenv("AGENT_IMPL", "fake")
+    monkeypatch.setenv("REPORT_TEST_SUPPORT", "1")
     import threading
     import time
     import urllib.request
@@ -249,7 +252,7 @@ def test_current_question_authoritative_view(env, monkeypatch):
     response = send(env, "把文字改成红色", target_id="comp-a", client_msg_id="m-p04-1")
     assert response["status"] == "WAITING_CLARIFICATION", response.get("status")
     question = response["question"]
-    session_id = env.store.get_or_create_session(env.report_id, "component", "2026-12-15T10:00:00+08:00")
+    session_id = env.store.get_or_create_session(env.report_id, "component", "2026-12-15T10:00:00+08:00", user="tester")
 
     # 会话视图：activeRequest 必须带权威 question（requestId/questionId/text/conditions）
     view = client.get(f"/api/reports/{env.report_id}/component/session?user=tester").json()

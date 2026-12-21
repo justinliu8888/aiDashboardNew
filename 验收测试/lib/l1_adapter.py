@@ -59,6 +59,35 @@ K_MAPPING_SOURCE = {
                                       "test_chat_streaming.py"]),
 }
 
+# 20261216 新增原子测试文件并入既有契约键（追加而非同键覆盖）：
+K_MAPPING_SOURCE["L1.K04"] = ("L1.K04 内部字段白名单/边界 + 20261216 内容·图表·槽位·契约原子操作",
+                              sorted(set(K_MAPPING_SOURCE["L1.K04"][1]) | {
+                                  "test_l1_chart_operations.py", "test_l1_content_operations.py",
+                                  "test_l1_slot_binding_operations.py", "test_eval_review_regressions.py"}))
+K_MAPPING_SOURCE["L1.K14"] = ("L1.K14 渲染凭据/SKIPPED/补验 + 20261216 真实渲染原子效果",
+                              sorted(set(K_MAPPING_SOURCE["L1.K14"][1]) | {
+                                  "test_l1_real_render_operations.py", "test_render_bootstrap.py"}))
+
+# 20261220 A 批新增测试文件并入既有契约键（保存/回执/CAS/恢复/Schema/权限/清理）：
+for _kid, _files in {
+    "L1.K25": {"test_l1_publication_operations.py", "l1-publication-operations.test.cjs",
+               "test_l1_w20_browser.py"},
+    "L1.K26": {"test_l1_publication_operations.py"},
+    "L1.K04": {"test_latest_design_save.py"},                      # Schema 18类矩阵/结构拒绝
+    "L1.K07": {"test_latest_design_save.py"},                      # 残留引用/最终引用/清理影响
+    "L1.K08": {"test_latest_design_save.py", "test_a_cleanup_guards.py",
+               "test_l1_slot_binding_operations.py", "l1-design-save.test.cjs"},  # 绑定继承/清理确认
+    "L1.K20": {"test_latest_design_save.py", "l1-design-save.test.cjs"},           # 幂等/回执/重放
+    "L1.K21": {"test_latest_design_save.py", "l1-design-save.test.cjs"},           # 事务/丢响应恢复
+    "L1.K22": {"test_latest_design_save.py"},                      # 并发 CAS/同键竞争
+    "L1.K23": {"test_latest_design_save.py"},                      # 旧协议指纹/迁移身份
+    "L1.K24": {"test_latest_design_save.py"},                      # 恢复/继承供数/一致读
+    "L1.K29": {"test_latest_design_save.py"},                      # 身份与读权限守卫
+}.items():
+    _title, _srcs = K_MAPPING_SOURCE[_kid]
+    K_MAPPING_SOURCE[_kid] = (f"{_title} + 20261220 A批设计保存链",
+                              sorted(set(_srcs) | _files))
+
 
 def run_pytest(audit_dir: Path, node_ids: list[str] | None = None, full: bool = False,
                junit_name: str = "l1") -> dict:
@@ -142,6 +171,12 @@ def collect_nodeids(audit_dir: Path) -> list[str]:
         line = line.strip()
         if line.startswith("tests/test_") and "::" in line:
             ids.append(line)
+    # 20261220 D1.6：收集失败/空收集不得静默返回空列表（否则 K 未映射=0 会错误放行）
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"pytest 收集失败 exit={proc.returncode}：{(proc.stderr or proc.stdout or '')[-400:]}")
+    if not ids:
+        raise RuntimeError("pytest 收集到 0 个节点（空收集不得冒充 K 全映射）")
     return ids
 
 
@@ -162,3 +197,181 @@ def k_coverage(nodeids: list[str]) -> dict:
                  if nid.split("::")[0].split("/")[-1] not in
                  {s for v in K_MAPPING_SOURCE.values() for s in v[1]}]
     return {"kMap": result, "unmappedNodeIds": uncovered}
+
+def resolve_l1_node_ids(cap_id: str | None) -> list[str]:
+    """CAP → 实际 pytest/Node nodeIds（相对各自根）。未知 CAP 非零退出由调用方处理。"""
+    from .l1_capabilities import CAPABILITIES
+    if cap_id is not None and cap_id not in CAPABILITIES:
+        raise KeyError(f"未知第一层能力：{cap_id}")
+    out = []
+    for cid, cap in CAPABILITIES.items():
+        if cap_id is not None and cid != cap_id:
+            continue
+        for branch in cap.branches:
+            out.append(branch.node)
+    return out
+
+
+def split_node_ids(node_ids: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """拆 pytest / Node 两类：pytest 相对 backend/，Node 相对 frontend/。"""
+    pytest_ids, node_tests = [], []
+    for nid in node_ids:
+        if nid.startswith("tests/"):
+            pytest_ids.append(nid)
+        elif nid.startswith("frontend/"):
+            node_tests.append((nid.partition("::")[0], nid.partition("::")[2]))
+    return pytest_ids, node_tests
+
+
+def name_of(node_or_path: str) -> str:
+    """Node 用例名（::后段）；无 :: 时返回路径本身。"""
+    return node_or_path.partition("::")[2] or node_or_path
+
+
+def run_pytest_subset(audit_dir: Path, node_ids: list[str], junit_name: str = "l1-cap") -> dict:
+    """按显式节点执行并解析实际结果（不存在节点=收集失败→非零）。"""
+    env_file = audit_dir / "no.env"
+    env = dict(__import__("os").environ)
+    env.pop("REPORT_LLM_API_KEY", None)
+    env["REPORT_ENV_FILE"] = str(env_file)
+    env["REPORT_SESSION_DB_PATH"] = str(audit_dir / "l1-cap.sqlite3")
+    junit = audit_dir / f"{junit_name}.xml"
+    cmd = [str(PY), "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
+           "--junitxml=" + str(junit)] + node_ids
+    t0 = time.time()
+    proc = subprocess.run(cmd, cwd=str(BACKEND_DIR), env=env, capture_output=True,
+                          text=True, timeout=3600)
+    duration = time.time() - t0
+    passed, failed = [], []
+    if junit.exists():
+        root = ET.parse(junit).getroot()
+        for tc in root.iter("testcase"):
+            name = tc.get("name", "")
+            file_attr = tc.get("file")   # pytest JUnit 提供相对 cwd 的源文件路径
+            cls = tc.get("classname", "")
+            parts = [p for p in cls.split(".") if p]
+            if parts and parts[-1][:1].isupper() and len(parts) > 1:
+                parts = parts[:-1]           # 类包裹（TestXxx）不算路径段
+            nid = (("/".join(parts) + ".py") if parts else "") + "::" + name
+            if file_attr:
+                nid = f"{file_attr}::{name}"
+            status = "passed"
+            for bad in ("failure", "error", "skipped"):
+                if tc.find(bad) is not None:
+                    status = bad if bad != "error" else "failed"
+                    break
+            (passed if status == "passed" else failed).append({"nodeid": nid, "status": status})
+    return {
+        "command": " ".join(cmd),
+        "cwd": str(BACKEND_DIR),
+        "exitCode": proc.returncode,
+        "durationMs": int(duration * 1000),
+        "total": len(passed) + len(failed),
+        "passed": passed,          # 列表：[{nodeid, status}]
+        "failedList": failed,
+        "passedCount": len(passed),
+        "stdoutTail": (proc.stdout or "")[-2000:],
+    }
+
+
+def run_node_subset(node_tests: list[tuple[str, str]], audit_dir: Path) -> dict:
+    """按 Node 测试名过滤执行（node --test --test-name-pattern），逐名核对真实结果身份。"""
+    import os as _os
+    results = []
+    frontend = BACKEND_DIR.parent / "frontend"
+    env = dict(_os.environ)
+    env["NODE_PATH"] = str(frontend / "node_modules")
+    env["REPORT_ENV_FILE"] = str(audit_dir / "no.env")
+    for path, name in sorted(set(node_tests)):
+        t0 = time.time()
+        rel = path.replace("frontend/", "", 1)   # cwd 已是 frontend/
+        proc = subprocess.run(
+            ["node", "--test", "--test-name-pattern", re.escape(name), "--test-reporter=tap", rel],
+            cwd=str(frontend), env=env, capture_output=True, text=True, timeout=600)
+        duration = time.time() - t0
+        # 只认输出中与本分支测试名身份一致的那条结果（全名=映射名，或以「映射名:」开头）；
+        # 零匹配/名字漂移都算失败
+        matched = None
+        for m in re.finditer(r"^(not )?ok \d+ - (.+?)((?: # (SKIP|TODO).*)?)$", proc.stdout, re.M):
+            tap_name = m.group(2).strip()
+            if tap_name == name or tap_name.startswith(name + ":"):
+                matched = {"ok": m.group(1) != "not ", "directive": (m.group(4) or "").strip(),
+                           "tapName": tap_name}
+                break
+        skipped = bool(matched and matched["directive"] in ("SKIP", "TODO")) or "# SKIP" in proc.stdout
+        status = "failed"
+        if matched is None:
+            reason = "输出中无与要求测试名一致的结果（零匹配或名字漂移）"
+        elif not matched["ok"]:
+            reason = "TAP not ok"
+        elif skipped:
+            status, reason = "skipped", "TAP skip/TODO"
+        elif proc.returncode != 0:
+            reason = f"exit={proc.returncode}"
+        else:
+            status, reason = "passed", ""
+        results.append({
+            "file": path, "name": name,
+            "exitCode": proc.returncode,
+            "durationMs": int(duration * 1000),
+            "status": status,
+            "matchedName": (matched and matched["tapName"]) or None,
+            "reason": reason,
+            "stdoutTail": proc.stdout[-800:],
+        })
+    return {"results": results,
+            "passed": len([r for r in results if r["status"] == "passed"]),
+            "failed": len([r for r in results if r["status"] != "passed"])}
+
+
+def run_node_file(audit_dir: Path, rel_path: str) -> dict:
+    """整文件运行一个 frontend/验证/*.test.cjs 并解析 TAP 逐测试结果（F03 逐分支账本用）。"""
+    import os as _os
+    frontend = BACKEND_DIR.parent / "frontend"
+    env = dict(_os.environ)
+    env["NODE_PATH"] = str(frontend / "node_modules")
+    env["REPORT_ENV_FILE"] = str(audit_dir / "no.env")
+    t0 = time.time()
+    proc = subprocess.run(["node", "--test", "--test-reporter=tap", rel_path],
+                          cwd=str(frontend), env=env, capture_output=True, text=True, timeout=600)
+    duration = time.time() - t0
+    tests = []
+    for m in re.finditer(r"^(not )?ok \d+ - (.+?)((?: # (SKIP|TODO).*)?)$", proc.stdout, re.M):
+        failed = m.group(1) == "not "
+        directive = (m.group(4) or "").strip()
+        status = "failed" if failed else ("skipped" if directive in ("SKIP", "TODO") else "passed")
+        tests.append({"name": m.group(2).strip(), "status": status})
+    passed = len([t for t in tests if t["status"] == "passed"])
+    skipped = len([t for t in tests if t["status"] == "skipped"])
+    failed = len([t for t in tests if t["status"] == "failed"])
+    return {
+        "command": f"node --test --test-reporter=tap {rel_path}",
+        "cwd": str(frontend),
+        "exitCode": proc.returncode,
+        "durationMs": int(duration * 1000),
+        "file": rel_path,
+        "total": len(tests), "passed": passed, "failed": failed, "skipped": skipped,
+        "tests": tests,
+        "stdoutTail": proc.stdout[-2000:],
+    }
+
+
+def verify_l1_nodes_exist(node_ids: list[str]) -> list[str]:
+    """核对节点真实存在：pytest 后缀匹配实际收集（类包裹节点也命中）；Node 名 grep 源文件。"""
+    pytest_ids, node_tests = split_node_ids(node_ids)
+    missing = []
+    all_py = set(collect_nodeids(BACKEND_DIR.parent / "验收结果"))  # 收集一次
+    for nid in pytest_ids:
+        file_part, _, name_part = nid.partition("::")
+        name_tail = name_part.split("::")[-1]
+        hit = any(collected.split("::")[0] == file_part
+                  and (collected.split("::")[-1] == name_tail
+                       or collected.split("::")[-1].startswith(name_tail + "["))
+                  for collected in all_py)
+        if not hit:
+            missing.append(nid)
+    for path, name in {t for t in node_tests}:
+        f = BACKEND_DIR.parent / path
+        if not f.exists() or name not in f.read_text(encoding="utf-8"):
+            missing.append(f"{path}::{name}")
+    return missing

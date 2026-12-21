@@ -478,7 +478,7 @@ class TestC5:
         assert result["status"] == "FAILED"
         assert result["failure"]["code"] == "MODEL_CALL_FAILED"
         # 原输入保留
-        session_id = env["store"].get_or_create_session("rpt-react", "component", clock.iso(clock.now()))
+        session_id = env["store"].get_or_create_session("rpt-react", "component", clock.iso(clock.now()), user="tester")
         user_msgs = [m for m in env["store"].list_messages(session_id) if m["role"] == "user"]
         assert len(user_msgs) >= 1
 
