@@ -421,9 +421,12 @@ def _build() -> dict:
 
     # ---------------- M（21） ----------------
     M_SRC = "frontend data-components.js + backend content ops"
-    add("CAP.M01", "M", M_SRC, [B("add-item", CONTENT + "test_metric_operations_matrix", "新增指标+原项保留")])
+    add("CAP.M01", "M", M_SRC, [B("add-item", CONTENT + "test_metric_operations_matrix", "新增指标+原项保留"),
+                                B("dynamic-with-supply", CONTENT + "test_m01_metric_with_supply", "20261222：动态总功率——仅多一个稳定 ID、原名/kW、合法槽+引用、带数载荷取自该槽模拟结果、供数基准切换跟随（固定值伪装动态被揭穿）、确认前零写入；七个反例经同一比较函数必败"),
+                                B("power-visible", RENDER + "test_m01_power_visible", "20261222：真实 Chrome 首次渲染——总功率名称/数值(127.3)/kW 可见；0 渲染为 0 非缺失占位")])
     add("CAP.M02", "M", M_SRC, [B("delete-item", CONTENT + "test_metric_operations_matrix", "只删指定项")])
-    add("CAP.M03", "M", M_SRC, [B("reorder", CONTENT + "test_metric_operations_matrix", "移序随项")])
+    add("CAP.M03", "M", M_SRC, [B("reorder", CONTENT + "test_metric_operations_matrix", "移序随项"),
+                                B("reorder-identity", CONTENT + "test_m03_reorder_identity_counterexamples", "20261222：对调双方逐字段随项移动；移动只换 ID 的伪装经同一判据必败")])
     add("CAP.M04", "M", M_SRC, [B("rename", CONTENT + "test_metric_operations_matrix", "改名值单位不动")])
     add("CAP.M05", "M", M_SRC, [B("static-12.5", CONTENT + "test_metric_operations_matrix", "静态值12.5"),
                                 B("dynamic-guard", CONTENT + "test_metric_zero_null_and_dynamic_protection", "动态值保护（绑定拒改）")])
@@ -450,7 +453,8 @@ def _build() -> dict:
     # ---------------- T（25） ----------------
     T_SRC = "frontend data-components.js renderTableComponent + backend content ops"
     add("CAP.T01", "T", T_SRC, [B("add-column", CONTENT + "test_table_operations_matrix", "加湿度列"),
-                                B("add-column-fn", RDJS + "CAP.T01/add-column", "前端校验+key唯一")])
+                                B("add-column-fn", RDJS + "CAP.T01/add-column", "20261222 补强：原列按 key 逐列深保留（替换原「整体字符串不相等」恒真弱断言）、id/key 唯一、逐行不同湿度值按 time 行对齐、渲染表头含湿度"),
+                                B("add-column-counters", RDJS + "CAP.T01/add-column-counters", "20261222：删旧列同加湿度列、两行值互换两个反例经同一判据必败")])
     add("CAP.T02", "T", T_SRC, [B("delete-column", CONTENT + "test_table_operations_matrix", "删说明列")])
     add("CAP.T03", "T", T_SRC, [B("move-column", CONTENT + "test_table_operations_matrix", "移第一列"),
                                 B("keep", REUSE["table-cols-format"], "物化保留列身份")])
@@ -488,9 +492,11 @@ def _build() -> dict:
 
     # ---------------- X（19） ----------------
     X_SRC = "frontend text-components.js + backend content ops"
-    add("CAP.X01", "X", X_SRC, [B("add-block", CONTENT + "test_text_operations_matrix", "加块旧段不动")])
+    add("CAP.X01", "X", X_SRC, [B("add-block", CONTENT + "test_text_operations_matrix", "加块旧段不动"),
+                                B("append-identity", CONTENT + "test_x01_x03_block_identity_counterexamples", "20261222：全部旧块逐字段深保留；追加变覆盖/兄弟项丢失反例必败")])
     add("CAP.X02", "X", X_SRC, [B("delete-block", CONTENT + "test_text_operations_matrix", "删指定块")])
-    add("CAP.X03", "X", X_SRC, [B("move-block", CONTENT + "test_text_operations_matrix", "移块随样式")])
+    add("CAP.X03", "X", X_SRC, [B("move-block", CONTENT + "test_text_operations_matrix", "移块随样式"),
+                                B("move-identity", CONTENT + "test_x01_x03_block_identity_counterexamples", "20261222：身份与内容配对（两块都完整仅顺序变）；移动只换 ID 反例必败")])
     add("CAP.X04", "X", X_SRC, [B("edit-content", CONTENT + "test_text_operations_matrix", "改第一段"),
                                 B("edit-fn", RDJS + "CAP.X04/edit-block-content", "前端语义+第二段不动")])
     add("CAP.X05", "X", X_SRC, [B("markdown", CONTENT + "test_text_operations_matrix", "markdown契约"),
@@ -555,6 +561,7 @@ def _build() -> dict:
     K_SRC = "frontend custom-components.js + backend content ops"
     add("CAP.K01", "K", K_SRC, [B("presets", RDJS + "CAP.K01/presets", "四预设合法可渲染")])
     add("CAP.K02", "K", K_SRC, [B("add-child", CONTENT + "test_custom_and_general_operations", "加子项原项不动"),
+                                B("add-child-identity", CONTENT + "test_k02_add_child_counterexamples", "20261222：两个原子项逐字段保留、外层 layout 不动；兄弟项静默改写/丢失反例必败"),
                                 B("supply", REUSE["nested-child-slot"], "嵌套子图供数"),
                                 B("structure", REUSE["internal-nested"], "结构接受")])
     add("CAP.K03", "K", K_SRC, [B("delete-child", CONTENT + "test_custom_and_general_operations", "删无绑定子项"),
@@ -605,7 +612,8 @@ def _build() -> dict:
     add("CAP.S11", "S", "token", [B("two-slots", REUSE["two-slots-one-block"], "两槽"),
                                   B("repeat", REUSE["slot-tokens-repeat"], "重复"),
                                   B("zero", REUSE["zero-vs-missing"], "0/缺值")])
-    add("CAP.S12", "S", "槽参数隔离", [B("isolation", SLOT + "test_s12_slot_params_isolation", "仅受影响供数"),
+    add("CAP.S12", "S", "槽参数隔离", [B("isolation", SLOT + "test_s12_slot_params_isolation", "20261222 重写：两实际被引用槽经 TrialService——只改 B 的 base，A 签名/完整结果不变、B 签名/值按预期变化；A 被重算/B 没动/A、B 对调三反例同判据必败"),
+                                       B("params-contract", SLOT + "test_supply_container_contract", "20261222：supply 容器契约——省略/空对象/合法对象放行；父层标量与逐槽 0/false/字符串/数组/显式 null 一律 SUPPLY_INVALID+准确路径+修正示例；base0 保留 0、base≠最终读数；未知槽位拒绝；非法输入零写入；服务端继承保持宽松"),
                                        B("window", REUSE["explicit-window"], "绝对窗"),
                                        B("midnight", REUSE["cross-midnight"], "跨午夜")])
     add("CAP.S13", "S", "新语义槽", [B("replace-ref", SLOT + "test_s13_new_slot_replace_reference", "新槽替换引用"),
@@ -665,6 +673,7 @@ def _build() -> dict:
     add("CAP.B23", "B", BSRC, [B("suggest", UIJS + "CAP.B23/suggest-draft", "规则建议草案"),
                                B("suggest-invalid", UIJS + "CAP.B23/suggest-invalid", "无关文本拒")])
     add("CAP.B24", "B", BSRC, [B("stale-signature", SLOT + "test_b24_apply_prerequisites", "无效条件可观测"),
+                               B("apply-gate", UIJS + "CAP.B24/stale-signature-blocks-apply", "20261222：生产 applyBindingEditor 闸门——旧签名/失败/空结果不得提交（编辑器保持打开）；新鲜+非空+无错误经生产 queryBindingInputs 放行（commit 真实发生）"),
                                B("full-chain", REUSE["binding-full-chain"], "完整应用链"),
                                B("supply-only", REUSE["supply-only-apply"], "仅供数变化")])
 
@@ -739,7 +748,8 @@ def _build() -> dict:
                                B("isolation", REUSE["target-isolation"], "忙碌/隔离")])
     add("CAP.R08", "R", RSRC, [B("delta-final", REUSE["http-delta"], "SSE增量"),
                                B("terminal", REUSE["disconnect-terminal"], "断连终态"),
-                               B("trace", REUSE["display-react-ctx"], "Trace关联")])
+                               B("trace", REUSE["display-react-ctx"], "Trace关联"),
+                               B("supply-repair-sse", "tests/test_react_workflow.py::test_supply_repair_sse", "20261222：两路真实 ReAct（工具试做/直接候选）第一轮非法供数参数→模型下一轮真实收到 SUPPLY_INVALID+准确路径→同轮 {\"base\":120} 修正→恰一份草案、正式版本不变（SSE 阶段事件留证）；已有有效草案持续非法耗尽预算→SUPPLY_INVALID 失败终态、旧草案与版本零额外写入")])
     add("CAP.R09", "R", RSRC, [B("recovery", REUSE["request-recovery"], "找回无二次生成"),
                                B("status-read", REUSE["status-read"], "状态读不生成")])
     add("CAP.R10", "R", RSRC, [B("exact-preview", REUSE["trial-preview-exact"], "确切预览"),

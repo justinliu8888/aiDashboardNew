@@ -93,6 +93,18 @@ class FakeModelClient:
         # 脚本化回合（优先级最高）
         if self.scripted_turns:
             entry = self.scripted_turns.pop(0)
+            # 20261222 定向补修：条件脚本——{"whenInputContains": 文本, "then": 回合, "otherwise": 回合}。
+            # 先检查**本轮已收到的输入**是否包含指定文本（如 SUPPLY_INVALID 反馈路径），
+            # 不满足时走 otherwise（缺省为明确放弃回复）——保证模型"读到反馈才给正确答案"，
+            # 缺反馈时测试会因拿不到有效草案而失败，而不是无条件按次序返回正确答案。
+            if "whenInputContains" in entry:
+                needle = str(entry["whenInputContains"])
+                inputs_text = json.dumps(self.received_turns[-1], ensure_ascii=False)
+                nxt = entry.get("then") if needle in inputs_text else entry.get(
+                    "otherwise",
+                    {"content": json.dumps({"kind": "reply",
+                                            "reply": "条件未满足：模型输入未读到预期反馈，本轮不修改报表。"})})
+                entry = nxt if isinstance(nxt, dict) else {}
             if "tool_calls" in entry:
                 return ModelTurn(content=entry.get("content", ""), tool_calls=[
                     ModelToolCall(id=t.get("id", f"call-{i}"), name=t["name"],

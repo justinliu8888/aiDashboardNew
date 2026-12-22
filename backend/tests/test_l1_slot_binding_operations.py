@@ -145,11 +145,142 @@ def test_s09_remove_reference(env):
 
 
 def test_s12_slot_params_isolation(env):
+    """S12（20261222 任务书 §3.2 重写）：两个**实际被引用**的槽（文本两个块，
+    各绑一个数值槽）经 TrialService 真实验证——只改 B 的 base，A 的签名与
+    完整逐项结果不变，B 的签名与值按预期变化。反例（A 被重算 / B 完全没动 /
+    A、B 对调）经同一比较判据分别必败。"""
+    slot_a = {"id": "tempTrend", "label": "趋势A", "shape": "metric", "valueType": "number",
+              "required": False, "format": "number", "precision": 1, "unit": "℃", "persisted": True}
+    slot_b = dict(slot_a, id="trendB", label="趋势B", unit="kW")
+    baseline = slot_component(dict(LINE_SLOT), [LINE_REF])
+    cand = {"id": TARGET, "title": "双槽文本", "type": "text",
+            "layout": {"x": 0, "y": 0, "w": 2, "h": 1},
+            "text": {"gap": 12, "overflow": "scroll", "style": {},
+                     "blocks": [{"id": "b1", "format": "plain", "content": "A={{slots.tempTrend}}", "style": {}},
+                                {"id": "b2", "format": "plain", "content": "B={{slots.trendB}}", "style": {}}]},
+            "dataSlots": [slot_a, slot_b],
+            "slotReferences": [
+                {"path": [], "slot": "text:b1", "slotId": "tempTrend", "targetType": "text"},
+                {"path": [], "slot": "text:b2", "slotId": "trendB", "targetType": "text"}]}
+    params_ab = {"tempTrend": {"base": 20}, "trendB": {"base": 10}}
+    params_ab_b = {"tempTrend": {"base": 20}, "trendB": {"base": 99}}
+    o1 = run_trial_supply(env, baseline, cand, {"paramsBySlot": params_ab})
+    o2 = run_trial_supply(env, baseline, cand, {"paramsBySlot": params_ab_b})
+    assert o1.ok and o2.ok, [(i.path, i.message) for o in (o1, o2) for i in o.issues]
+
+    def _sig_by_slot(outcome):
+        return {s["slotId"]: s for s in (outcome.supply or {}).get("signatures") or []}
+
+    def _assert_isolation(a, b, *, label):
+        sig_a, sig_b = _sig_by_slot(a), _sig_by_slot(b)
+        res_a, res_b = (a.supply or {}).get("results") or {}, (b.supply or {}).get("results") or {}
+        assert sig_a["tempTrend"] == sig_b["tempTrend"], f"{label}: A 签名不变"
+        assert res_a["tempTrend"] == res_b["tempTrend"], f"{label}: A 完整结果不变"
+        assert sig_a["trendB"] != sig_b["trendB"], f"{label}: B 签名按参数变化"
+        assert res_a["trendB"] != res_b["trendB"], f"{label}: B 值按参数变化"
+
+    _assert_isolation(o1, o2, label="正例")
+
+    # ---- 反例（同一判据必败）：A 被重算 / B 完全没动 / A、B 对调 ----
+    import copy as _copy
+    def _expect_fail(mk, why):
+        try:
+            mk()
+        except AssertionError:
+            return
+        raise AssertionError(f"反例未被同一判据发现：{why}")
+
+    recomputed_a = _copy.deepcopy(o2)
+    ra = recomputed_a.supply["results"]["tempTrend"]
+    if isinstance(ra, dict) and ra.get("value") is not None:
+        ra["value"] = float(ra["value"]) + 1.0
+    _expect_fail(lambda: _assert_isolation(o1, recomputed_a, label="A被重算"), "A 被重算")
+    unchanged_b = _copy.deepcopy(o1)
+    _expect_fail(lambda: _assert_isolation(o1, unchanged_b, label="B没动"), "B 完全没动")
+    swapped = _copy.deepcopy(o2)
+    sw_res = swapped.supply["results"]
+    sw_res["tempTrend"], sw_res["trendB"] = sw_res["trendB"], sw_res["tempTrend"]
+    _expect_fail(lambda: _assert_isolation(o1, swapped, label="A/B对调"), "A、B 对调")
+
+
+def run_trial_supply(env, baseline: dict, candidate: dict, supply=None):
+    """带 supply 计划的真实 TrialService 执行（20261222 B 关）。"""
+    svc = TrialService(env.store, report_id=env.report_id, session_id="s-l1-slot",
+                       request_id=f"req-l1-slot-supply-{TARGET}", target_id=TARGET, base_version=1,
+                       user="tester", baseline_template={"title": "L1槽位", "sections": [baseline]},
+                       renderer=AlwaysOkRenderer())
+    return asyncio.run(svc.execute(candidate, supply))
+
+
+def test_supply_container_contract(env):
+    """supply 容器契约（20261222 任务书 §1/§2）：省略/空对象/合法对象放行；
+    父层标量与逐槽 0/false/字符串/数组/显式 null 一律 SUPPLY_INVALID 且
+    路径精确到 supply.paramsBySlot.<槽ID>；{"base":0} 保留 0；{"base":120}
+    是生成基准（不等于最终读数）；未知槽位拒绝；非法输入不写修订/供数表；
+    服务端继承（conditions/历史签名）保持旧宽松语义。"""
     baseline = slot_component(dict(LINE_SLOT), [LINE_REF])
     cand = slot_component(dict(LINE_SLOT), [LINE_REF])
-    outcome = run_trial(env, baseline, cand)
-    assert outcome.ok
-    assert outcome.observation["supply"]["dataIdentity"], "供数身份存在"
+
+    def _counts():
+        rev = env.store.conn.execute("SELECT COUNT(*) FROM proposal_revisions").fetchone()[0]
+        sup = env.store.conn.execute("SELECT COUNT(*) FROM supply_records").fetchone()[0]
+        return rev, sup
+
+    # 省略 / 空对象 / 合法对象：放行
+    for tag, plan in [("省略", None), ("空对象", {})]:
+        out = run_trial_supply(env, baseline, cand, plan)
+        assert out.ok, f"{tag} 应放行：{[(i.path, i.message) for i in out.issues]}"
+    ok120 = run_trial_supply(env, baseline, cand, {"paramsBySlot": {"tempTrend": {"base": 120}}})
+    assert ok120.ok, [(i.path, i.message) for i in ok120.issues]
+    val120 = (ok120.supply or {}).get("results", {}).get("tempTrend", {}).get("rows")
+    assert val120, "base=120 生成完整序列"
+    ok42 = run_trial_supply(env, baseline, cand, {"paramsBySlot": {"tempTrend": {"base": 42}}})
+    val42 = (ok42.supply or {}).get("results", {}).get("tempTrend", {}).get("rows")
+    assert val42 != val120, "base 是生成基准：不同 base 产生不同序列"
+    assert not any(r.get("value") == 120 for r in val120[:3]), "base 不等于最终读数（前几点均非 120）"
+    ok0 = run_trial_supply(env, baseline, cand, {"paramsBySlot": {"tempTrend": {"base": 0}}})
+    assert ok0.ok, [(i.path, i.message) for i in ok0.issues]
+    val0 = (ok0.supply or {}).get("results", {}).get("tempTrend", {}).get("rows")
+    assert val0 and all(abs(float(r.get("value") or 0)) < 12 for r in val0), \
+        "基准 0 被保留（序列围绕 0，而不是被当成缺省回退到 ~20）"
+    def0 = run_trial_supply(env, baseline, cand, None)
+    val_def = (def0.supply or {}).get("results", {}).get("tempTrend", {}).get("rows")
+    assert val_def and val_def[0].get("value") != val0[0].get("value"), "0 与缺省基准可区分"
+
+    # 非法容器/逐槽值：SUPPLY_INVALID + 准确路径 + 修正示例；零写入
+    rev_before, sup_before = _counts()
+    bad_cases = [
+        ("父层paramsBySlot=整数", {"paramsBySlot": 120}, "supply.paramsBySlot", "映射", True),
+        ("父层supply=纯标量", 7, "supply", "对象", True),
+        ("逐槽=0", {"paramsBySlot": {"tempTrend": 0}}, "supply.paramsBySlot.tempTrend", "对象", True),
+        ("逐槽=false", {"paramsBySlot": {"tempTrend": False}}, "supply.paramsBySlot.tempTrend", "对象", True),
+        ("逐槽=字符串", {"paramsBySlot": {"tempTrend": "abc"}}, "supply.paramsBySlot.tempTrend", "对象", True),
+        ("逐槽=数组", {"paramsBySlot": {"tempTrend": [1, 2]}}, "supply.paramsBySlot.tempTrend", "对象", True),
+        ("逐槽=显式null", {"paramsBySlot": {"tempTrend": None}}, "supply.paramsBySlot.tempTrend", "对象", True),
+        ("未知槽位", {"paramsBySlot": {"ghostSlot": {"base": 1}}}, "supply.paramsBySlot.ghostSlot", "不存在", False),
+        ("period非字符串", {"period": 7}, "supply.period", "字符串", False),
+        ("window非对象", {"window": "yesterday"}, "supply.window", "对象", False),
+        ("合法槽但参数非法", {"paramsBySlot": {"tempTrend": {"base": "not-a-number"}}}, "supply.paramsBySlot.tempTrend", "数值", False),
+    ]
+    for tag, plan, want_path, want_kw, want_example in bad_cases:
+        out = run_trial_supply(env, baseline, cand, plan)
+        assert not out.ok and out.code == "SUPPLY_INVALID", f"{tag} 应 SUPPLY_INVALID：{out.code}"
+        hit = [i for i in out.issues if i.path == want_path]
+        assert hit, f"{tag} 路径应为 {want_path}：{[(i.path, i.message) for i in out.issues]}"
+        assert any(want_kw in i.message for i in hit), f"{tag} 消息应含「{want_kw}」"
+        if want_example:
+            assert any("base" in i.message for i in hit), f"{tag} 应给可执行修正示例（含 base 写法）"
+    rev_after, sup_after = _counts()
+    assert (rev_after, sup_after) == (rev_before, sup_before), "非法输入零写入（修订/供数表不变）"
+
+    # 服务端继承（conditions/历史签名）保持宽松：旧记录兼容
+    svc = TrialService(env.store, report_id=env.report_id, session_id="s-l1-slot",
+                       request_id="req-l1-slot-legacy", target_id=TARGET, base_version=1,
+                       user="tester", baseline_template={"title": "L1槽位", "sections": [baseline]},
+                       renderer=AlwaysOkRenderer(),
+                       conditions={"paramsBySlot": {"tempTrend": None, "ghost": 3}})
+    legacy = asyncio.run(svc.execute(cand))
+    assert legacy.ok, f"继承路径保持宽松语义：{[(i.path, i.message) for i in legacy.issues]}"
 
 
 def test_s13_new_slot_replace_reference(env):

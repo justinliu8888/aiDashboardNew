@@ -62,6 +62,71 @@ class SlotParamError(ValueError):
         self.field = field
 
 
+def validate_supply_plan(supply: Any, component: dict) -> list[tuple[str, str]]:
+    """模型输入的 supply 计划结构校验（20261222 任务书 §2）。
+
+    省略（``None``/``{}``）合法；提供时必须为对象：
+    - ``period``：缺省或字符串；``window``：缺省或对象（``{start,end}``）；
+    - ``paramsBySlot``：缺省或「槽位 ID → 参数对象」映射。逐槽值必须是对象——
+      显式 ``null``/整数/字符串/数组/``false`` 一律非法（旧实现会抛未捕获
+      ``TypeError``/``AttributeError``，或因 ``0 or {}``/``None or {}`` 静默
+      使用默认数值）；基准值 0 的合法写法是 ``{"base":0}``。
+    - 逐槽参数对象再经既有形状契约（``_validate_slot_params``）校验。
+    - 引用了组件不存在的槽位 ID 也拒绝：静默忽略会让模型误以为参数已生效。
+
+    只用于**模型本轮输入**；服务端继承的 ``conditions``/历史签名读取保持既有
+    宽松语义，不受影响。返回 ``[(字段路径, 消息)]``，空列表=合法。
+    """
+    if supply is None:
+        return []
+    if not isinstance(supply, dict):
+        return [("supply",
+                 f"supply 必须是对象（可整体省略），实际 {type(supply).__name__}；"
+                 f'示例 {{"paramsBySlot":{{"槽位ID":{{"base":120}}}}}}')]
+    errors: list[tuple[str, str]] = []
+    period = supply.get("period")
+    if period is not None and not isinstance(period, str):
+        errors.append(("supply.period",
+                       f"period 必须是字符串（如 yesterday），实际 {type(period).__name__}"))
+    window = supply.get("window")
+    if window is not None and not isinstance(window, dict):
+        errors.append(("supply.window",
+                       f"window 必须是对象（{{\"start\",\"end\"}} 含时区 ISO），实际 {type(window).__name__}"))
+    params_by_slot = supply.get("paramsBySlot")
+    if params_by_slot is not None and not isinstance(params_by_slot, dict):
+        errors.append(("supply.paramsBySlot",
+                       f"paramsBySlot 必须是「槽位ID→参数对象」映射，实际 {type(params_by_slot).__name__}；"
+                       f'示例 {{"paramsBySlot":{{"power":{{"base":120}}}}}}'))
+        return errors
+    slots = {s.get("id"): s for s in component.get("dataSlots") or [] if s.get("id")}
+    for slot_id, params in (params_by_slot or {}).items():
+        path = f"supply.paramsBySlot.{slot_id}"
+        if not isinstance(slot_id, str) or not slot_id.strip():
+            errors.append(("supply.paramsBySlot",
+                           f"槽位 ID 必须是非空字符串，实际 {slot_id!r}"))
+            continue
+        if not isinstance(params, dict):
+            errors.append((path,
+                           f"槽位参数必须是对象，实际 {type(params).__name__}；"
+                           f'生成基准写法示例 {{"{slot_id}":{{"base":120}}}}（base 是生成基准，'
+                           f'不是最终读数）；基准 0 的合法写法是 {{"{slot_id}":{{"base":0}}}}；'
+                           f"省略整个槽位键即可用默认参数"))
+            continue
+        if slot_id not in slots:
+            errors.append((path,
+                           f"paramsBySlot 引用了组件不存在的槽位 {slot_id}"
+                           f"（现有槽位：{sorted(slots)[:8] or '无'}）"))
+            continue
+        for key in params:
+            if not isinstance(key, str) or not key.strip():
+                errors.append((path, f"参数名必须是非空字符串，实际 {key!r}"))
+        try:
+            _validate_slot_params(slots[slot_id], params)
+        except SlotParamError as exc:
+            errors.append((path, str(exc)))
+    return errors
+
+
 # ---------------------------------------------------------------------------
 # 时间窗
 # ---------------------------------------------------------------------------

@@ -103,7 +103,13 @@ const MINIMAL_GIF = Buffer.from(
                       itemPath: ancestorItems(el) }));
       const noteText = host ? host.querySelector('[data-item-id="cust-note"] .report-text') : null;
       const textWrapper = host ? host.querySelector('.report-text') : null;
-      const out = { charts, texts,
+      const metrics = Array.from(host ? host.querySelectorAll('.metric-card') : [])
+        .map(el => ({ id: el.dataset.metricId,
+                      label: el.querySelector('.metric-label')?.textContent || null,
+                      value: el.querySelector('.metric-value')?.textContent || null,
+                      unit: el.querySelector('.metric-unit')?.textContent || null,
+                      visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) }));
+      const out = { charts, texts, metrics,
                     noteBg: noteText ? getComputedStyle(noteText).backgroundColor : null,
                     noteFont: noteText ? getComputedStyle(noteText).fontSize : null,
                     wrapperBg: textWrapper ? getComputedStyle(textWrapper).backgroundColor : null };

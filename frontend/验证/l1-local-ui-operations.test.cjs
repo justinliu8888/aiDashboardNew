@@ -645,14 +645,29 @@ test('CAP.B11/status-filter: 生产 bindingRows 状态筛选与源记录可核�
   assert.ok(rows.every((s) => s === '在线'), '筛选后全部在线');
 });
 
-test('CAP.B12/groupBy: 生产 bindingRows 分组键和值正确', () => {
+test('CAP.B12/groupBy: 生产 bindingRows 分组键和值正确（组值=源行真实计数）', () => {
   const parsed = JSON.parse(run(`
     (function(){
-      const input = {id: 'in1', catalogId: 'object-status', query: {objects: ['demo-chiller-a', 'demo-chiller-b'], status: 'all', groupBy: 'status'}};
-      return JSON.stringify(bindingRows(input));
+      const grouped = bindingRows({id: 'in1', catalogId: 'object-status', query: {objects: ['demo-chiller-a', 'demo-chiller-b'], status: 'all', groupBy: 'status'}});
+      // 独立期望：与同输入 groupBy:'none' 的源行逐条聚合（不读取被测实现内部）
+      const source = bindingRows({id: 'in1', catalogId: 'object-status', query: {objects: ['demo-chiller-a', 'demo-chiller-b'], status: 'all', groupBy: 'none'}});
+      const expect = {};
+      for (const r of source.rows) expect[r.status] = (expect[r.status] || 0) + 1;
+      return JSON.stringify({rows: grouped.rows, schema: grouped.schema.map(f => f.key), expect});
     })()`));
   assert.ok(parsed.rows.length >= 1, '按 status 分组产出');
-  assert.ok(parsed.schema.some((f) => f.key === 'name') && parsed.schema.some((f) => f.key === 'count'));
+  assert.ok(parsed.schema.includes('name') && parsed.schema.includes('count'), '分组键为 name/count');
+  const got = {};
+  for (const r of parsed.rows) got[r.name] = (got[r.name] || 0) + r.count;
+  assert.deepEqual(got, parsed.expect, `每组计数=源行真实计数（组 ${JSON.stringify(got)} vs 期望 ${JSON.stringify(parsed.expect)}）`);
+  assert.ok(parsed.rows.every((r) => Number.isInteger(r.count) && r.count >= 1), '计数为正整数');
+  // 反例：某组计数被写错（少 1）必须被同一判据发现
+  const tampered = {...got};
+  const firstKey = Object.keys(tampered)[0];
+  tampered[firstKey] = tampered[firstKey] - 1;
+  let caught = false;
+  try { assert.deepEqual(tampered, parsed.expect); } catch { caught = true; }
+  assert.ok(caught, '反例（计数少 1）未被同一判据发现');
 });
 
 test('CAP.B10/composite: 生产 bindingRows+签名（composite 目录、确定性）', () => {
@@ -752,4 +767,52 @@ test('CAP.D03/detail-fields: 生产 catalogDetailMarkup 输出规定字段且不
   assert.equal(parsed.hasLimit, true, '口径与限制输出');
   assert.equal(parsed.emptyMarkup, true, '空项占位');
   assert.equal(parsed.noCross, true, '详情不串其它目录项的接口');
+});
+
+test('CAP.B24/stale-signature-blocks-apply: 旧签名/失败/空结果不得提交（生产 applyBindingEditor 闸门）', async () => {
+  // 场景构造：先经生产 queryBindingInputs 真实查询（签名由生产路径附着），
+  // 再按场景扰动该输入的结果；生产闸门决定能否提交。
+  seedActiveReport({});
+  const scenario = async (patchResult) => JSON.parse(await run(`
+    (async function(){
+      const owner = clone(state.template.sections[0]);
+      owner.dataSlots = [{id:'powerV', label:'功率', shape:'metric', valueType:'number',
+        required:false, format:'number', precision:1, unit:'kW', persisted:true}];
+      const input = {id:'in1', name:'功率', catalogId:'numeric-aggr',
+        query:{objects:['demo-chiller-a'], point:'power', period:'yesterday', interval:'1h',
+               aggregation:'avg', status:'all', groupBy:'none', limit:5, scenario:'normal'}};
+      const config = {version:2, inputs:[input], targets:[
+        {path:[], slot:'data:powerV', slotId:'powerV', inputId:'in1', catalogId:'numeric-aggr',
+         mapping:{value:'v', category:'name', reducer:'avg'}}]};
+      bindingEditor = {owner, config, inputId:'in1', results:new Map(),
+        querying:false, targetKey:'', version:state.version, reportId:state.activeReportId,
+        proposalId:''};
+      await queryBindingInputs(true);   // 生产查询路径：结果带当次签名
+      const fresh = JSON.parse(JSON.stringify(bindingEditor.results.get('in1')));
+      const stale = JSON.parse(JSON.stringify(fresh));
+      stale.signature = 'sig-stale-000000';
+      const r = (${patchResult})(fresh, stale);
+      bindingEditor.results.set('in1', r);
+      const versionBefore = state.version;
+      applyBindingEditor();
+      const stillOpen = bindingEditor !== null;
+      bindingEditor = null;
+      return JSON.stringify({applied: state.version !== versionBefore, stillOpen});
+    })()
+  `));
+  const expectBlocked = async (why, patch) => {
+    const out = await scenario(patch);
+    assert.equal(out.applied, false, `${why}：不得提交（实际 ${JSON.stringify(out)}）`);
+    assert.equal(out.stillOpen, true, `${why}：编辑器保持打开等待重新查询`);
+  };
+  // ① 旧签名（改条件后不重查）→ 拦截
+  await expectBlocked('旧签名结果', (fresh, stale) => stale);
+  // ② 失败结果（error 包装）→ 拦截
+  await expectBlocked('失败结果', (fresh) => ({...fresh, error: '样例请求失败，请调整场景后重试', rows: []}));
+  // ③ 空结果 → 拦截（空结果不能替代有效数据）
+  await expectBlocked('空结果', (fresh) => ({...fresh, rows: []}));
+  // ④ 新鲜+非空+无错误 → 放行（版本 +1 = commit 真实发生）
+  const ok = await scenario((fresh) => fresh);
+  assert.equal(ok.applied, true, `新鲜结果应放行（实际 ${JSON.stringify(ok)}）`);
+  assert.equal(ok.stillOpen, false, '提交后编辑器关闭');
 });

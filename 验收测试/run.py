@@ -26,10 +26,19 @@ sys.path.insert(0, str(HERE))
 
 from lib import catalog, model, registry, report as report_mod          # noqa: E402
 from lib.l1_adapter import run_pytest, run_node_tests, collect_nodeids, k_coverage  # noqa: E402
-from lib.runner import BatchRunner, output_root, utc_now                 # noqa: E402
+from lib.runner import BatchRunner, default_output_root, output_root, utc_now  # noqa: E402
 from lib import model as _model  # noqa: E402
 from lib.validate import validate_strict                                 # noqa: E402
 from lib.selfcheck import run as selfcheck_run                           # noqa: E402
+
+
+def refresh_batch_navigation(batch_dir: Path) -> Path:
+    local_root = batch_dir.parent.resolve()
+    main_root = default_output_root().resolve()
+    local_page = report_mod.render_root(local_root)
+    if main_root in local_root.parents:
+        return report_mod.render_root(main_root)
+    return local_page
 
 
 def validate_l1_strict() -> tuple[list[str], dict]:
@@ -219,8 +228,9 @@ def run_layer1_case(args) -> int:
                 + ("；全部必需分支须 PASS 且子进程正常退出才计完成" if problems else "")})
     _write_evidence_manifest(batch)
     report_mod.render_all(batch)
-    report_mod.render_root(output_root())
+    navigation = refresh_batch_navigation(batch)
     print(f"批次目录：{batch}")
+    print(f"批次导航：{navigation}")
     print(f"分支账：{ledger['branchPass']}/{ledger['branchTotal']} PASS，"
           f"skip={ledger['branchSkip']}，缺证据={ledger['branchMissing']}，"
           f"执行失败={len(exec_problems)} → 能力状态={cap_ledger['status']}")
@@ -277,8 +287,9 @@ def cmd_run(args) -> int:
     print(f"批次目录：{batch_dir}")
     print(f"结果分账：{json.dumps(detail.get('summary'), ensure_ascii=False)}")
     report_mod.render_all(batch_dir)
-    report_mod.render_root(output_root())
+    navigation = refresh_batch_navigation(batch_dir)
     print(f"报告：{batch_dir / '查看报告.html'}")
+    print(f"批次导航：{navigation}")
     problems = report_mod.check_assets(batch_dir)
     if problems:
         print(f"--check-assets 发现 {len(problems)} 个问题：", file=sys.stderr)
@@ -448,7 +459,8 @@ def run_layer1(args) -> int:
                             "durationMs": critical["durationMs"], "checks": [checks[1]],
                             "screenshots": []}, ensure_ascii=False) + "\n")
     report_mod.render_all(batch_dir)
-    report_mod.render_root(output_root())
+    navigation = refresh_batch_navigation(batch_dir)
+    print(f"批次导航：{navigation}")
     _write_evidence_manifest(batch_dir)
     print(f"L1批次：{batch_dir}")
     print(json.dumps({c["checkId"]: c["status"] for c in checks}, ensure_ascii=False))
@@ -558,7 +570,7 @@ def cmd_report(args) -> int:
     report_mod.render_all(batch_dir)
     if (batch_dir / "results复判.jsonl").exists():
         report_mod.render_rejudge(batch_dir)
-    report_mod.render_root(output_root())
+    navigation = refresh_batch_navigation(batch_dir)
     if args.check_assets:
         problems = report_mod.check_assets(batch_dir)
         if problems:
@@ -568,7 +580,7 @@ def cmd_report(args) -> int:
             return 1
         print("资产核对通过：截图存在/非0/PNG头/尺寸合法，JSON与详情链接齐全，非零用例")
     print(f"报告已生成：{batch_dir / '查看报告.html'}")
-    print(f"总入口：{output_root() / '查看报告.html'}")
+    print(f"总入口：{navigation}")
     return 0
 
 

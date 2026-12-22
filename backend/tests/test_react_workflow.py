@@ -521,3 +521,373 @@ class TestC5:
             stages = [e["stage"] for e in data["events"]]
             assert "model_started" in stages
             fresh.close()
+
+
+# ===========================================================================
+# 20261222 任务书 §1：新增子指标供数参数报错——同轮纠错与失败保护
+# ===========================================================================
+
+class _StageRecorder:
+    """SSE 阶段事件记录器：与路由注入的 observer 同接口。"""
+
+    def __init__(self):
+        self.stages = []
+
+    def stage(self, stage, **fields):
+        self.stages.append({"stage": stage, **fields})
+
+    def model_delta(self, text, idx):
+        pass
+
+
+def _send_observed(env, msg, target="comp-a", mid="m", observer=None):
+    return asyncio.run(env["agent"].handle_message("rpt-react", "tester", {
+        "message": msg, "clientMessageId": mid, "targetId": target}, observer=observer))
+
+
+def _line_candidate_with_supply(supply):
+    cand = _valid_candidate_component()
+    return {"kind": "candidate", "reply": "已生成预览，等待确认应用。", "summary": "趋势",
+            "componentAfter": cand, "supply": supply}
+
+
+def _counts(env):
+    rev = env["store"].conn.execute("SELECT COUNT(*) FROM proposal_revisions").fetchone()[0]
+    sup = env["store"].conn.execute("SELECT COUNT(*) FROM supply_records").fetchone()[0]
+    ver = env["store"].get_report("rpt-react")["current_version"]
+    return rev, sup, ver
+
+
+def test_supply_repair_sse(tmp_path, monkeypatch):
+    """两条真实 ReAct 入口（工具试做 / 直接候选）各自：第一轮非法供数参数→
+    模型下一轮真实收到 SUPPLY_INVALID 与准确路径→同轮返回合法 {"base":120}
+    →恰好一份待确认草案、正式版本不变（SSE 阶段事件留证）；已有有效草案时
+    持续非法输入耗尽预算→可理解失败、旧草案与版本原样保留。"""
+    # ---- 路径 A：trial_component_change 工具入口 ----
+    (tmp_path / "path-a").mkdir()
+    env = _make_env(tmp_path / "path-a", monkeypatch)
+    fake = env["fake"]
+    rec = _StageRecorder()
+    bad = _valid_candidate_component()
+    fake.scripted_turns.append({"tool_calls": [
+        {"id": "call-supply-bad", "name": "trial_component_change",
+         "arguments": {"componentAfter": bad,
+                       "supply": {"paramsBySlot": {"temperatureTrend": 120}}}}]})
+    fake.scripted_turns.append({"content": json.dumps(_line_candidate_with_supply(
+        {"paramsBySlot": {"temperatureTrend": {"base": 120}}}))})
+    rev0, sup0, ver0 = _counts(env)
+    result = _send_observed(env, "能耗总览增加总功率，用模拟数据", "comp-a", "m-sup-a", observer=rec)
+    assert result["status"] == "COMPLETED", f"同轮应纠错完成：{result.get('failure')}"
+    assert len(fake.received_turns) == 2, f"恰好两轮模型调用：{len(fake.received_turns)}"
+    tool_msgs = [m for m in fake.received_turns[1] if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1 and tool_msgs[0]["tool_call_id"] == "call-supply-bad"
+    observation = json.loads(tool_msgs[0]["content"])
+    assert observation["ok"] is False and observation["code"] == "SUPPLY_INVALID", observation
+    issues = observation["issues"]
+    assert any(i["path"] == "supply.paramsBySlot.temperatureTrend" and "对象" in i["message"]
+               for i in issues), issues
+    assert any("base" in i["message"] for i in issues), "错误信息应含可执行修正示例"
+    rev1, sup1, ver1 = _counts(env)
+    assert (rev1, sup1, ver1) == (rev0 + 1, sup0 + 1, ver0), \
+        f"仅一份候选修订+一份供数，正式版本不变：{(rev1, sup1, ver1)}"
+    assert result["proposal"] is not None and result["proposal"]["baseVersion"] == ver0
+    # SSE 证据：工具失败阶段与接受阶段
+    failed_tools = [s for s in rec.stages if s.get("stage") == "tool_finished"
+                    and s.get("status") == "failed"]
+    assert any(s.get("errorCode") == "SUPPLY_INVALID" for s in failed_tools), \
+        f"SSE 应发出 SUPPLY_INVALID 工具失败事件：{failed_tools}"
+    assert any(s.get("stage") == "trial_accepted" for s in rec.stages), "SSE 应发出试做接受"
+
+    # ---- 路径 B：直接结束为 candidate（复用守卫→完整执行→同轮反馈） ----
+    (tmp_path / "path-b").mkdir()
+    env2 = _make_env(tmp_path / "path-b", monkeypatch)
+    fake2 = env2["fake"]
+    rec2 = _StageRecorder()
+    fake2.scripted_turns.append({"content": json.dumps(
+        _line_candidate_with_supply({"paramsBySlot": 120}))})
+    fake2.scripted_turns.append({"content": json.dumps(
+        _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": {"base": 120}}}))})
+    r0 = _counts(env2)
+    result2 = _send_observed(env2, "能耗总览增加总功率", "comp-a", "m-sup-b", observer=rec2)
+    assert result2["status"] == "COMPLETED", f"候选路径同轮纠错：{result2.get('failure')}"
+    assert len(fake2.received_turns) == 2
+    last_user = fake2.received_turns[1][-1]
+    assert last_user.get("role") == "user", "纠错反馈应作为 user 消息送回"
+    assert "SUPPLY_INVALID" in last_user["content"] and "paramsBySlot" in last_user["content"], \
+        last_user["content"][:300]
+    rejected = [s for s in rec2.stages if s.get("stage") == "trial_rejected"]
+    assert any(s.get("errorCode") == "SUPPLY_INVALID" for s in rejected), \
+        f"SSE 应发出 trial_rejected(SUPPLY_INVALID)：{rejected}"
+    r1 = _counts(env2)
+    assert (r1[0], r1[1], r1[2]) == (r0[0] + 1, r0[1] + 1, r0[2]), \
+        f"候选路径同样仅一份修订/供数、版本不变：{r1}"
+    assert result2["proposal"] is not None
+
+    # ---- 耗尽保护：已有有效草案，持续非法直到预算耗尽；旧草案与版本原样 ----
+    (tmp_path / "path-c").mkdir()
+    env3 = _make_env(tmp_path / "path-c", monkeypatch, round_model_budget=3)
+    fake3 = env3["fake"]
+    rec3 = _StageRecorder()
+    fake3.scripted_turns.append({"content": json.dumps(
+        _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": {"base": 7}}}))})
+    ok_result = _send_observed(env3, "先给一版", "comp-a", "m-sup-ok", observer=rec3)
+    assert ok_result["status"] == "COMPLETED" and ok_result["proposal"] is not None
+    base_counts = _counts(env3)
+    proposal_before = ok_result["proposal"]["proposalId"]
+    revision_before = ok_result["proposal"]["proposalRevision"]
+    for i in range(5):   # 预算 3：持续非法输入
+        fake3.scripted_turns.append({"content": json.dumps(
+            _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": 120}}))})
+    fail_result = _send_observed(env3, "继续但一直给非法参数", "comp-a", "m-sup-fail", observer=rec3)
+    assert fail_result["status"] == "FAILED", f"应明确失败：{fail_result.get('status')}"
+    failure = fail_result.get("failure") or {}
+    assert failure.get("code") == "SUPPLY_INVALID", f"失败收敛到最后一次拒绝原因：{failure}"
+    assert "未修正" in (failure.get("reason") or ""), "耗尽提示可理解"
+    end_counts = _counts(env3)
+    assert end_counts == base_counts, f"耗尽后零额外写入：{base_counts}→{end_counts}"
+    kept = env3["store"].get_proposal(proposal_before)
+    assert kept is not None, "旧草案原样保留"
+    assert env3["store"].get_report("rpt-react")["current_version"] == base_counts[2]
+
+
+def test_candidate_supply_validation_before_default_and_reuse(tmp_path, monkeypatch):
+    """直接候选入口（20261222 定向补修第一关）：保留模型提交的原始 supply 值，
+    在默认替换、复用之前经同一份规则校验。已有成功试做后，同一组件 + 显式
+    supply:false / paramsBySlot 逐槽 120 必须被拒并把 TrialIssue.path+message
+    送回模型；非法输入既不被当成缺省，也不复用 lastValid；拒绝不新增草案/
+    供数、不推进正式版本。修前缺口：`outcome.get("supply") or {}` 把 false/0
+    洗成合法空对象 → 命中复用 → 静默接受并新增草案。"""
+    # ① 首轮合法候选（省略 supply）→ 建立有效草案与 lastValid
+    (tmp_path / "csv-a").mkdir()
+    env = _make_env(tmp_path / "csv-a", monkeypatch)
+    fake = env["fake"]
+    fake.scripted_turns.append({"content": json.dumps(_line_candidate_with_supply(None))})
+    ok_result = _send(env, "先出一版趋势", "comp-a", "m-csv-ok")
+    assert ok_result["status"] == "COMPLETED" and ok_result["proposal"] is not None, ok_result.get("failure")
+    base = _counts(env)
+    proposal_before = ok_result["proposal"]["proposalId"]
+    assert env["store"].get_proposal(proposal_before) is not None
+
+    # ② 同组件 + 显式 supply:false —— 修前被 `or {}` 洗白 → 复用 lastValid 冒充通过
+    fake.scripted_turns.append({"content": json.dumps(_line_candidate_with_supply(False))})
+    # ③ 模型读到错误反馈后放弃修正（reply 结束，不产生新草案）
+    fake.scripted_turns.append({"content": json.dumps(
+        {"kind": "reply", "reply": "收到 SUPPLY_INVALID 反馈，本轮不修改报表。"})})
+    result = _send(env, "再交一版，supply 字段直接写 false", "comp-a", "m-csv-bad")
+    assert result["status"] == "COMPLETED", result.get("failure")
+    assert result.get("proposal") is None, "非法输入被拒后不得产生新草案"
+    assert len(fake.received_turns) == 3, f"恰好三次模型调用（合法/非法/放弃）：{len(fake.received_turns)}"
+    feedback = fake.received_turns[2][-1]
+    assert feedback.get("role") == "user", "失败反馈必须送回模型输入"
+    assert "SUPPLY_INVALID" in feedback["content"], feedback["content"][:300]
+    assert "[supply]" in feedback["content"], f"反馈须含 TrialIssue.path：{feedback['content'][:300]}"
+    assert "必须是对象" in feedback["content"], feedback["content"][:300]
+    # 拒绝零写入：草案/供数/版本与首轮后完全一致（未复用 lastValid 冒充通过）
+    assert _counts(env) == base, f"非法拒绝不得新增草案/供数/版本：{base} → {_counts(env)}"
+
+    # ④ 逐槽标量：paramsBySlot.temperatureTrend = 120 同样拒绝，路径精确到槽
+    (tmp_path / "csv-b").mkdir()
+    env2 = _make_env(tmp_path / "csv-b", monkeypatch)
+    fake2 = env2["fake"]
+    fake2.scripted_turns.append({"content": json.dumps(_line_candidate_with_supply(None))})
+    ok2 = _send(env2, "先出一版", "comp-a", "m-csv2-ok")
+    assert ok2["status"] == "COMPLETED"
+    base2 = _counts(env2)
+    fake2.scripted_turns.append({"content": json.dumps(
+        _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": 120}}))})
+    fake2.scripted_turns.append({"content": json.dumps(
+        {"kind": "reply", "reply": "收到错误反馈，放弃。"})})
+    r2 = _send(env2, "同组件再交，参数写成整数", "comp-a", "m-csv2-bad")
+    assert r2["status"] == "COMPLETED" and r2.get("proposal") is None
+    fb2 = fake2.received_turns[2][-1]["content"]
+    assert "SUPPLY_INVALID" in fb2, fb2[:300]
+    assert "supply.paramsBySlot.temperatureTrend" in fb2, f"反馈须含完整槽位路径：{fb2[:300]}"
+    assert "实际 int" in fb2 and "必须是对象" in fb2, f"反馈须含实际类型与期望结构：{fb2[:300]}"
+    assert '"base":120' in fb2 or "base" in fb2, f"反馈须含可用修正示例：{fb2[:300]}"
+    assert _counts(env2) == base2, "逐槽标量拒绝同样零写入"
+
+
+# ===========================================================================
+# 20261222 定向补修第二关：同一 M01 候选经真实 HTTP SSE 两路纠错 + 真实载荷渲染
+# ===========================================================================
+
+from pathlib import Path  # noqa: E402
+
+from tests.test_chat_streaming import (  # noqa: E402
+    StreamServer, _make_report, _read_sse, server)
+
+_METRICS_THREE_ITEMS = [
+    {"id": "mi-zero", "label": "当前耗电", "value": 0, "unit": "kWh", "format": "number", "precision": 0},
+    {"id": "mi-neg", "label": "回差", "value": -3.5, "unit": "℃", "format": "number", "precision": 1},
+    {"id": "mi-pct", "label": "负荷率", "value": 7.25, "unit": "%", "format": "number", "precision": 2},
+]
+
+
+def _m01_report(srv: StreamServer) -> str:
+    """已有三项的“能耗总览”（M01 夹具：新增第四项总功率/槽 power/单位 kW）。"""
+    template = {"title": "能耗总览", "accent": "#4272ff",
+                "grid": {"preset": "4x3", "columns": 4, "rows": 3},
+                "sections": [{"id": "comp-a", "title": "能耗总览", "type": "metrics",
+                              "layout": {"x": 0, "y": 0, "w": 2, "h": 1},
+                              "metrics": {"columns": 2, "gap": 8, "items": _METRICS_THREE_ITEMS}}]}
+    resp = srv.api("POST", "/api/reports", {"name": "能耗总览", "template": template})
+    assert resp.status_code == 200, resp.text[:200]
+    return resp.json()["reportId"]
+
+
+def _m01_candidate() -> dict:
+    items = [dict(i) for i in _METRICS_THREE_ITEMS]
+    items.append({"id": "mi-power", "label": "总功率", "value": None, "unit": "kW",
+                  "format": "number", "precision": 1})
+    return {"id": "comp-a", "title": "能耗总览", "type": "metrics",
+            "layout": {"x": 0, "y": 0, "w": 2, "h": 1},
+            "metrics": {"columns": 2, "gap": 8, "items": items},
+            "dataSlots": [{"id": "power", "label": "总功率", "description": "", "shape": "metric",
+                           "valueType": "number", "required": False, "format": "number",
+                           "precision": 1, "unit": "kW", "persisted": True}],
+            "slotReferences": [{"path": [], "slot": "metric:mi-power", "slotId": "power",
+                                "targetType": "metric"}]}
+
+
+def _model_inputs(srv: StreamServer, tail: int = 4) -> list[list[dict]]:
+    resp = srv.api("POST", "/api/system/test-support/model-inputs", {"tail": tail})
+    assert resp.status_code == 200, resp.text[:300]
+    return resp.json()["turns"]
+
+
+@pytest.mark.parametrize("mode", ["tool", "candidate"])
+def test_m01_supply_repair_via_http_sse(server, mode, tmp_path):
+    """真实 HTTP SSE（uvicorn 子进程 + loopback TCP 流）：同一 M01 候选两路
+    （tool / 直接 candidate）。第一轮 {"paramsBySlot":{"power":120}}；**先核实
+    模型下一轮输入真实读到 SUPPLY_INVALID + supply.paramsBySlot.power + 实际
+    类型/期望对象/示例**，随后才脚本化合法 {"base":120}。客户端收到的流里记录
+    拒绝与接受阶段事件；同一请求恰一份有效待确认草案、正式版本不变。"""
+    report_id = _m01_report(server)
+    candidate = _m01_candidate()
+    bad_supply = {"paramsBySlot": {"power": 120}}
+    good_supply = {"paramsBySlot": {"power": {"base": 120}}}
+    mid = f"m-sse-{mode}"
+    # 条件脚本：第二轮**只有当模型输入真实读到完整错误路径时**才返回合法候选；
+    # 否则替身走 otherwise（放弃回复）→ 本用例拿不到有效草案即失败（不无条件按次给对答案）。
+    good_turn = {"content": json.dumps({"kind": "candidate", "reply": "已生成预览，等待确认应用。",
+                                        "summary": "总功率", "componentAfter": candidate,
+                                        "supply": good_supply})}
+    if mode == "tool":
+        server.api("POST", "/api/system/test-support/script-turns", {"turns": [
+            {"toolCalls": [{"id": f"call-{mid}-1", "name": "trial_component_change",
+                            "arguments": {"componentAfter": candidate, "supply": bad_supply}}]},
+            {"whenInputContains": "supply.paramsBySlot.power", "then": good_turn},
+        ]})
+    else:
+        server.api("POST", "/api/system/test-support/script-turns", {"turns": [
+            {"content": json.dumps({"kind": "candidate", "reply": "已生成预览，等待确认应用。",
+                                    "summary": "总功率", "componentAfter": candidate,
+                                    "supply": bad_supply})},
+            {"whenInputContains": "supply.paramsBySlot.power", "then": good_turn},
+        ]})
+    # 快照本轮之前的模型调用数（服务器按模块共享，多参数会累积轮次）
+    count_before = server.api("POST", "/api/system/test-support/model-inputs",
+                              {"tail": 1}).json()["count"]
+    # 读完整流到 final（真实 loopback TCP，客户端逐事件解析）
+    events, _ = _read_sse(server, report_id,
+                          {"message": "能耗总览增加总功率，单位 kW，用模拟数据",
+                           "clientMessageId": mid, "targetId": "comp-a"})
+
+    # ---- 条件反馈核实：模型下一轮输入必须真实读到完整错误路径（否则失败，不无条件给对答案） ----
+    turns = server.api("POST", "/api/system/test-support/model-inputs",
+                       {"tail": 1}).json()  # 只取 count 校验用
+    all_turns = _model_inputs(server, tail=count_before + 3)
+    turns = all_turns[count_before:]
+    assert len(turns) >= 2, f"本轮应有 ≥2 轮模型调用：{len(turns)}"
+    nxt = turns[1]
+    hit = [m for m in nxt if m.get("role") in ("tool", "user")
+           and "SUPPLY_INVALID" in str(m.get("content") or "")]
+    assert hit, f"第二轮模型输入缺 SUPPLY_INVALID 反馈：{json.dumps(nxt, ensure_ascii=False)[:400]}"
+    content = str(hit[0].get("content"))
+    assert "supply.paramsBySlot.power" in content, f"须含完整路径：{content[:300]}"
+    assert "实际 int" in content and "必须是对象" in content, f"须含实际类型+期望结构：{content[:300]}"
+    assert '"base":120' in content or "base" in content, f"须含可执行示例：{content[:300]}"
+    if mode == "tool":
+        assert any(m.get("role") == "tool" for m in nxt), "工具路反馈为 role=tool 观察"
+
+    # ---- 终态读回（流在 final 后自然结束）----
+    status = server.api("GET", f"/api/reports/{report_id}/component/requests/by-message/{mid}?user=tester")
+    assert status.status_code == 200, status.text[:200]
+    st = status.json()
+    assert st["status"] == "COMPLETED", f"两轮应同请求完成：{st.get('status')}/{st}"
+
+    # ---- 客户端收到的事件：拒绝阶段 + 接受阶段 + 恰一个 final ----
+    # SSE 阶段事件统一为 event="stage"，具体阶段名在 data.data.stage（envelope.data）
+    stages = [((e["json"] or {}).get("data") or {}) for e in events if e["event"] == "stage"]
+    stage_names = [d.get("stage") for d in stages]
+    if mode == "tool":
+        failed_tools = [d for d in stages
+                        if d.get("stage") == "tool_finished" and d.get("status") == "failed"]
+        assert failed_tools, f"应收到 tool_finished(failed)：{stage_names}"
+        assert any(d.get("errorCode") == "SUPPLY_INVALID" for d in failed_tools), \
+            f"拒绝阶段须带 SUPPLY_INVALID：{failed_tools[-1]}"
+    else:
+        rejected = [d for d in stages if d.get("stage") == "trial_rejected"]
+        assert rejected, f"应收到 trial_rejected：{stage_names}"
+        assert any(d.get("errorCode") == "SUPPLY_INVALID" for d in rejected), rejected[-1]
+    assert any(d.get("stage") == "trial_accepted" for d in stages), \
+        f"修正后应收到试做接受：{stage_names}"
+    finals = [e for e in events if e["event"] == "final"]
+    assert len(finals) == 1, f"同一请求恰一个 final：{len(finals)}"
+
+    # ---- 恰一份有效待确认草案；正式版本不变 ----
+    detail = server.api("GET", f"/api/reports/{report_id}?user=tester").json()
+    assert detail.get("version") == 1, f"正式版本不变（实际 {detail.get('version')}）"
+    pending = detail.get("pendingProposal")
+    assert pending, f"应存在待确认草案：{json.dumps(detail)[:300]}"
+    assert pending.get("proposalRevision") == 1, f"同请求仅一份有效草案：{pending}"
+
+    if mode == "tool":
+        # ---- 真实待确认预览载荷交给现有 Chrome 探针（tool 路一次） ----
+        prev = server.api("POST",
+                          f"/api/reports/{report_id}/component/proposals/{pending['proposalId']}/preview",
+                          {"proposalRevision": pending["proposalRevision"]})
+        assert prev.status_code == 200, prev.text[:300]
+        preview = prev.json()
+        supply = preview.get("supply") or {}
+        res = (supply.get("results") or {}).get("power") or {}
+        power_value = res.get("value")
+        assert isinstance(power_value, (int, float)), f"power 槽载荷值来自试做供数：{supply}"
+        assert power_value != 120, "base 是生成基准，不得等于最终读数（巧合相等即夹具问题）"
+        payload = preview.get("previewPayload") or {}
+        p_items = next((s for s in payload.get("sections") or [] if s.get("id") == "comp-a"),
+                       {}).get("metrics", {}).get("items", [])
+        p_power = next((i for i in p_items if i.get("id") == "mi-power"), {})
+        assert p_power.get("value") == power_value, "载荷第四项值=该槽供数结果"
+
+        # 真实 Chrome 首开渲染（现有探针；同一草案载荷）
+        import os
+        import subprocess
+        out_dir = tmp_path / "probe-out"
+        out_dir.mkdir()
+        tpl_file = out_dir / "payload.json"
+        tpl_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
+        probe = frontend_dir / "验证" / "l1-render-probe.cjs"
+        env = dict(os.environ)
+        env["NODE_PATH"] = str(frontend_dir / "node_modules")
+        proc = subprocess.run(
+            ["node", str(probe), "--base-url", server.base_url, "--out",
+             str(out_dir / "evidence.json"), "--target-id", "comp-a",
+             "--template-file", str(tpl_file)],
+            cwd=str(frontend_dir), env=env, capture_output=True, text=True, timeout=120)
+        assert proc.returncode == 0, f"探针失败：{proc.stderr[-400:]}"
+        evidence = json.loads((out_dir / "evidence.json").read_text(encoding="utf-8"))
+        metrics = {m["id"]: m for m in evidence.get("metrics") or []}
+        assert set(metrics) == {"mi-zero", "mi-neg", "mi-pct", "mi-power"}, sorted(metrics)
+        power_card = metrics["mi-power"]
+        assert power_card["label"] == "总功率" and power_card["unit"] == "kW", power_card
+        assert power_card.get("visible") is True, f"指标卡真实可见（非隐藏 DOM）：{power_card}"
+        shown = power_card["value"]
+        assert shown not in ("--", "0", "", None), f"显示值非缺失/零占位：{shown}"
+        # 显示值与该槽实际供数值取值对应（同值、一位小数展示），非手填
+        assert abs(float(shown) - float(power_value)) <= 0.051, \
+            f"Chrome 显示值 {shown} 应等于载荷供数值 {power_value}（precision 1）"
+        # 原三项保留
+        assert metrics["mi-zero"]["value"] == "0" and metrics["mi-zero"]["label"] == "当前耗电"
+        assert metrics["mi-neg"]["value"] == "-3.5" and metrics["mi-pct"]["label"] == "负荷率"

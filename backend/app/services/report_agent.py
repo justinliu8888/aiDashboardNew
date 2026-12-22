@@ -557,7 +557,11 @@ class ComponentDesignAgent:
                                      "content": "候选缺少 componentAfter，请补充完整定义。"})
                     outcome = None
                     continue
-                trial_plan = outcome.get("supply") or {}
+                # 20261222 定向补修：保留模型提交的**原始** supply 值——
+                # `or {}` 会把显式 false/0/""/[] 洗成合法空对象（省略语义），
+                # 使非法输入既绕过结构校验又可能命中复用。None/缺失才视为省略；
+                # 其余一切值原样交给 reuse_if_same/execute 的同一份规则校验。
+                trial_plan = outcome.get("supply")
                 accepted = trial_service.reuse_if_same(component_after, trial_plan)
                 if accepted is None:
                     accepted = await trial_service.execute(component_after, trial_plan)
@@ -565,7 +569,8 @@ class ComponentDesignAgent:
                     # §3.5：可修正问题作为 Observation 交回当前 ReAct 预算内修正；
                     # 未通过的候选不得作为「已接受结果」留存（§2 outcome 残留问题）。
                     last_trial_failure = accepted
-                    issues_text = "；".join(i.message for i in accepted.issues) or accepted.code
+                    # 失败反馈必须携带 TrialIssue.path + message（模型需完整路径定位字段）
+                    issues_text = "；".join(f"[{i.path}] {i.message}" for i in accepted.issues) or accepted.code
                     messages.append({"role": "user",
                                      "content": f"试做未通过（{accepted.code}）：{issues_text}"
                                      + "。请修正 componentAfter 后重试，或调用 trial_component_change 工具。"})
@@ -586,7 +591,7 @@ class ComponentDesignAgent:
                 renew_task.cancel()
                 if last_trial_failure is not None:
                     # §3.5：最终明确结束失败时保留错误与原输入；精确报告最后一次拒绝原因。
-                    issues_text = "；".join(i.message for i in last_trial_failure.issues)
+                    issues_text = "；".join(f"[{i.path}] {i.message}" for i in last_trial_failure.issues)
                     return await _react_fail(
                         last_trial_failure.code,
                         f"候选未通过试做（预算 {budget} 次内未修正）：{issues_text or last_trial_failure.code}",
@@ -1067,7 +1072,7 @@ SYSTEM_PROMPT = """你是报表展示设计智能体。每次请求只针对用�
 先按需要调用工具读取当前组件或在副本上试做修正，再输出最终结果。
 候选的 reply 写「已生成预览，等待确认应用。」；summary 描述预览中的变更，避免使用「已修改」「已应用」等表示报表已经改变的措辞。
 只输出一个 JSON 对象，取值：
-{"kind":"candidate","reply":"...","summary":"...","componentAfter":{...},"supply":{"period":"yesterday|last7days|last30days","paramsBySlot":{...}}}
+{"kind":"candidate","reply":"...","summary":"...","componentAfter":{...},"supply":{"period":"yesterday|last7days|last30days","paramsBySlot":{"槽位ID":{"base":120}}}}
 {"kind":"clarification","question":{"questionId":"q-xxx","text":"...","options":[{"value":"...","label":"..."}],"field":"..."}}
 {"kind":"reply","reply":"..."}
 componentAfter 必须是目标组件的完整新定义（必须携带目标 id）；候选须通过试做验证才能发布。
@@ -1079,7 +1084,10 @@ dataSlots 每项结构契约：id 为字母开头的字母/数字/下划线（�
 label 必填非空；shape 取 metric|text|line|pie|table|scatter|heatmap|sankey|radar；
 valueType 必须匹配 shape（metric→number，text→string，其余→rows）；
 format 取 text|number|integer|percent，precision 为 0–6 的整数；
-slotReferences 的 path/slot/slotId/targetType 必须指向已存在的展示位置与槽位。"""
+slotReferences 的 path/slot/slotId/targetType 必须指向已存在的展示位置与槽位。
+supply 可整体省略；提供时必须是对象且 paramsBySlot 是「槽位ID→参数对象」映射，
+每个槽位参数必须是对象（不能直接写数字/字符串/数组/null），例如 {"power":{"base":120}}；
+base 只是模拟生成基准，不代表最终读数；基准 0 写 {"base":0}。"""
 
 
 def build_agent(store: Store, settings: Any | None = None,

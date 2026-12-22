@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -92,3 +94,91 @@ def test_check_assets_zero_case_batch_rejected(tmp_path: Path):
     batch.mkdir()
     problems = report.check_assets(batch)
     assert any("零用例" in p for p in problems)
+
+
+def test_nested_rerun_updates_main_batch_navigation(tmp_path, monkeypatch):
+    from run import refresh_batch_navigation
+
+    root = tmp_path / "验收结果"
+    monkeypatch.setattr("run.default_output_root", lambda: root)
+    first = root / "level01_20261221_170000"
+    rerun = root / "本轮验收" / "official" / "level01_20261221_173403"
+    for index, batch in enumerate((first, rerun), start=1):
+        batch.mkdir(parents=True)
+        meta = {
+            "batch": batch.name, "layer": 1, "mode": "fake",
+            "startedAt": f"2026-12-21T09:0{index}:00+00:00",
+            "summary": {"selected": 5, "executed": 5, "passed": 5, "failed": 0, "unverified": 0},
+            "capability": {"branchPass": 529, "branchTotal": 529, "blocked": 3},
+        }
+        (batch / "批次.json").write_text(json.dumps(meta), encoding="utf-8")
+        (batch / "results.jsonl").write_text('{"status":"PASS"}\n' * 4, encoding="utf-8")
+        for name in ("查看报告.html", "能力账本.html"):
+            (batch / name).touch()
+        page = refresh_batch_navigation(batch)
+        assert page == root / "查看报告.html"
+        assert (batch.parent / "查看报告.html").is_file()
+        assert batch.name in page.read_text(encoding="utf-8")
+
+    shutil.copytree(rerun, root / "可移植性抽检" / "副本" / "完整目录" / rerun.name)
+    page = refresh_batch_navigation(rerun)
+    rows = page.read_text(encoding="utf-8").splitlines()
+    rerun_rows = [row for row in rows if row.startswith(f"<tr><td>{rerun.name}")]
+    assert len(rerun_rows) == 1
+    assert "受阻能力 3" in rerun_rows[0]
+    assert "<td>5/5</td><td class='ok'>5</td>" in rerun_rows[0]
+    assert rows.index(rerun_rows[0]) < next(i for i, row in enumerate(rows) if row.startswith(f"<tr><td>{first.name}"))
+    _, links = report._html_asset_links(page)
+    assert (rerun.relative_to(root) / "查看报告.html").as_posix() in [unquote(link) for link in links]
+    assert all((root / unquote(link)).is_file() for link in links)
+
+    standalone = tmp_path / "外部结果" / "level01_20261221_180000"
+    shutil.copytree(rerun, standalone)
+    original = page.read_bytes()
+    assert refresh_batch_navigation(standalone) == standalone.parent / "查看报告.html"
+    assert page.read_bytes() == original
+
+
+def test_l1_report_links_individual_test_results(tmp_path: Path):
+    batch = tmp_path / "level01_test"
+    audit = batch / "audit"
+    audit.mkdir(parents=True)
+    (batch / "批次.json").write_text(json.dumps({"layer": 1, "batch": batch.name}), encoding="utf-8")
+    checks = [{"checkId": "L1.K30覆盖映射", "status": "PASS"},
+              {"checkId": "L1.pytest全量", "status": "PASS"}]
+    (batch / "检查结果.json").write_text(json.dumps(checks), encoding="utf-8")
+    (batch / "节点映射.json").write_text("{}", encoding="utf-8")
+    (batch / "results.jsonl").write_text(json.dumps({
+        "caseId": "L1.pytest.full", "attempt": "attempt-01", "status": "PASS",
+        "checks": [checks[1]],
+    }) + "\n", encoding="utf-8")
+    (audit / "backend.xml").write_text("""<testsuite>
+        <testcase classname="tests.test_api" name="test_pass"/>
+        <testcase classname="tests.test_api" name="test_fail"><failure message="错位"/></testcase>
+        <testcase classname="tests.test_api" name="test_skip"><skipped/></testcase>
+        </testsuite>""", encoding="utf-8")
+    (audit / "critical.xml").write_text(
+        '<testsuite><testcase classname="tests.test_api" name="test_pass"/></testsuite>', encoding="utf-8")
+    (audit / "node-results.json").write_text(json.dumps({"results": [
+        {"file": "frontend/ui.test.cjs", "name": "shows row", "matchedName": "shows row", "status": "passed"},
+        {"file": "frontend/ui.test.cjs", "name": "missing evidence", "status": "passed"},
+    ]}), encoding="utf-8")
+
+    report.render_all(batch)
+    overview = (batch / "查看报告.html").read_text(encoding="utf-8")
+    assert "href='逐测试结果.html'" in overview and "L1.K30覆盖映射" in overview
+    assert "执行组日志" in overview
+    overview_rows = overview.splitlines()
+    pytest_row = next(row for row in overview_rows if row.startswith("<tr><td>L1.pytest全量</td>"))
+    assert "<a href='cases/L1.pytest.full/查看详情.html'>L1.pytest.full</a>" in pytest_row
+    k30_row = next(row for row in overview_rows if row.startswith("<tr><td>L1.K30覆盖映射</td>"))
+    assert "无独立执行组 · <a href='节点映射.json'>查看节点映射</a>" in k30_row
+    page = batch / "逐测试结果.html"
+    html = page.read_text(encoding="utf-8")
+    assert html.count("tests/test_api.py::test_pass") == 2
+    assert html.count("data-result='PASS'") == 3
+    assert html.count("data-result='FAIL'") == 1 and "错位" in html
+    assert html.count("data-result='SKIP'") == 1
+    assert html.count("data-result='EVIDENCE_MISSING'") == 1
+    _, links = report._html_asset_links(page)
+    assert all((batch / unquote(link)).is_file() for link in links if not link.startswith("#"))

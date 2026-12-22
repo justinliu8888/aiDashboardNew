@@ -469,3 +469,34 @@ def test_render_k04_child_types(chrome):
             types.append(series[0]["type"] if isinstance(series, list) else series.get("type"))
     assert "pie" in types, f"饼图子块真实渲染：{types}"
     assert "line" in types, f"折线子块真实渲染：{types}"
+
+
+def test_m01_power_visible(chrome):
+    """M01（20261222 任务书 §3.2）：真实 Chrome 首次渲染——带数载荷的
+    "总功率"名称、数值、kW 单位可见；0 渲染为 0 而非缺失占位。期望值来自
+    载荷本身（独立给出，不来自渲染回读）。"""
+    template = {"title": "能耗总览", "accent": "#4272ff", "grid": GRID,
+                "sections": [{"id": "comp-a", "title": "能耗总览", "type": "metrics",
+                              "layout": {"x": 0, "y": 0, "w": 2, "h": 1},
+                              "metrics": {"columns": 2, "gap": 8, "items": [
+                                  {"id": "mi-zero", "label": "当前耗电", "value": 0, "unit": "kWh",
+                                   "format": "number", "precision": 0},
+                                  {"id": "mi-neg", "label": "回差", "value": -3.5, "unit": "℃",
+                                   "format": "number", "precision": 1},
+                                  {"id": "mi-pct", "label": "负荷率", "value": 7.25, "unit": "%",
+                                   "format": "number", "precision": 2},
+                                  {"id": "mi-power", "label": "总功率", "value": 127.3, "unit": "kW",
+                                   "format": "number", "precision": 1},
+                              ]}}]}
+    evidence = render_template(chrome, template)
+    metrics = {m["id"]: m for m in evidence.get("metrics") or []}
+    assert set(metrics) == {"mi-zero", "mi-neg", "mi-pct", "mi-power"}, \
+        f"四张指标卡齐全：{sorted(metrics)}"
+    power = metrics["mi-power"]
+    assert power["label"] == "总功率", f"名称可见（实际 {power}）"
+    assert power["value"] == "127.3", f"模拟数值按精度显示（实际 {power['value']}）"
+    assert power["unit"] == "kW", f"单位 kW 可见（实际 {power}）"
+    # 零值是真实 0，不是缺失占位
+    assert metrics["mi-zero"]["value"] == "0", f"0 显示为 0（实际 {metrics['mi-zero']})"
+    assert metrics["mi-zero"]["label"] == "当前耗电" and metrics["mi-zero"]["unit"] == "kWh"
+    assert metrics["mi-neg"]["value"] == "-3.5", "负数保号显示"

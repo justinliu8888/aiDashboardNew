@@ -88,6 +88,10 @@ for _kid, _files in {
     K_MAPPING_SOURCE[_kid] = (f"{_title} + 20261220 A批设计保存链",
                               sorted(set(_srcs) | _files))
 
+# 20261222：并行会话新增 BasicAuth 部署鉴权文件并入既有契约键（权限/脱敏）：
+K_MAPPING_SOURCE["L1.K29"] = (f"{K_MAPPING_SOURCE["L1.K29"][0]} + 20261222 部署鉴权",
+                              sorted(set(K_MAPPING_SOURCE["L1.K29"][1]) | {"test_deployment.py"}))
+
 
 def run_pytest(audit_dir: Path, node_ids: list[str] | None = None, full: bool = False,
                junit_name: str = "l1") -> dict:

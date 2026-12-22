@@ -132,16 +132,79 @@ def test_type_transition_directed(env, src, dst):
     assert outcome.proof.get("componentHash"), f"{body} 缺componentHash凭据"
 
 
+_CONTENT_KEY = {"text": "text", "metrics": "metrics", "table": "table",
+                "image": "image", "custom": "custom"}
+
+
+def _content_view(comp: dict):
+    """该型的内容载体（原契约字段）：图表=options，其余=同名配置块。"""
+    key = _CONTENT_KEY.get(comp.get("type"), "options")
+    return copy.deepcopy(comp.get(key))
+
+
+def _rewrite_content(t: str, comp: dict) -> dict:
+    """同型内容改写（合法编辑）：按型改一处真实内容字段。"""
+    c = copy.deepcopy(comp)
+    if t == "text":
+        c["text"]["blocks"][0]["content"] = "同型内容被改写"
+    elif t == "metrics":
+        c["metrics"]["items"][0]["value"] = 999.5
+    elif t == "table":
+        c["table"]["rows"][0]["k_val"] = 42.0
+    elif t == "image":
+        c["image"]["alt"] = "同型内容被改写"
+    elif t == "custom":
+        c["custom"]["items"][0]["title"] = "内层被改写"
+    else:
+        s0 = c["options"]["series"][0]
+        if isinstance(s0.get("name"), str):
+            s0["name"] = "被改写序列"
+        elif isinstance(s0.get("data") or [None], list) and isinstance(s0["data"][0], dict):
+            s0["data"][0] = {**s0["data"][0], "name": "被改写负荷"}
+        else:
+            s0["data"] = [999.0] + list(s0["data"][1:])
+    return c
+
+
+def _assert_same_content(candidate: dict, outcome, *, t: str) -> None:
+    """G04 同型判据（20261222 补强）：类型不变只是必要条件，按原契约逐字段
+    比较该型的内容载体——内容被改写时本断言必须失败。"""
+    assert outcome.ok, f"同型 {t} 试做失败：{[(i.stage, i.path, i.message) for i in outcome.issues]}"
+    assert outcome.component_after["type"] == t
+    assert outcome.render.get("status") == "ok"
+    assert _content_view(outcome.component_after) == _content_view(candidate), \
+        f"同型 {t} 内容被改写（逐字段比较失败）: {_content_view(outcome.component_after)!r} != {_content_view(candidate)!r}"
+
+
 @pytest.mark.parametrize("t", [t for _, t in SAME], ids=TYPES)
 def test_type_transition_same_no_change(env, t):
-    """18 同型无变化：同型候选零差异，不产生虚假变更。"""
+    """18 同型无变化：同型候选零差异，不产生虚假变更。
+
+    旧判据 → 新判据（20261222 定向补修第三关，需求依据=G04 同型转换「按原契约
+    比较转换前后的组件内容」）：旧判据仅断言类型未变+渲染成功（内容被改写也会
+    通过）；新判据按型逐字段比较内容载体（text.blocks/metrics.items/table.rows/
+    image/custom.items/options.series）。"""
     svc = _trial(env, t)
     candidate = build_component(t)
     outcome = asyncio.run(svc.execute(candidate))
-    assert outcome.ok, f"同型 {t} 试做失败：{[(i.stage, i.path, i.message) for i in outcome.issues]}"
-    diff_only_target = [d for d in outcome.diff if d.get("path", "").startswith("$")]
-    assert outcome.component_after["type"] == t
-    assert outcome.render.get("status") == "ok"
+    _assert_same_content(candidate, outcome, t=t)
+
+
+@pytest.mark.parametrize("t", ["text", "metrics", "line", "table", "gauge"])
+def test_type_transition_same_content_rewrite_counterexample(env, t):
+    """反例：类型相同但内容被改写——与正例使用**同一比较逻辑**，反例必须
+    败在内容断言（而不是靠任意异常算通过）。"""
+    svc = _trial(env, t)
+    candidate = build_component(t)
+    rewritten = _rewrite_content(t, candidate)
+    outcome = asyncio.run(svc.execute(rewritten))
+    assert outcome.ok, f"{t} 合法同型编辑应通过：{[(i.path, i.message) for i in outcome.issues]}"
+    try:
+        _assert_same_content(candidate, outcome, t=t)
+    except AssertionError as exc:
+        assert "内容被改写" in str(exc), f"应败在内容断言：{exc}"
+        return
+    raise AssertionError(f"反例未被同一判据发现：{t} 内容改写未被内容断言拦截")
 
 
 def test_transition_rejects_forged_identity(env):

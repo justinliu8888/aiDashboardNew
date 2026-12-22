@@ -591,3 +591,244 @@ def test_k14_nested_inner_text_edit(env):
     assert inner_a["custom"]["items"][1]["options"]["series"][0]["data"] == [{"value": 31, "name": "inner-a"}], "A仪表不动"
     assert inner_b["custom"]["items"][1]["options"]["series"][0]["data"] == [{"value": 77, "name": "inner-b"}], "B仪表不动"
     assert after["custom"]["grid"] == base["custom"]["grid"], "外层结构不动"
+
+
+# ---------------------------------------------------------------------------
+# 20261222 任务书 §3.2 M01：动态新增"总功率"指标——定义、带数载荷与动态跟随
+# ---------------------------------------------------------------------------
+
+def run_trial_supply(env, baseline: dict, candidate: dict, supply=None):
+    svc = TrialService(env.store, report_id=env.report_id, session_id="s-l1-content-supply",
+                       request_id=f"req-l1-content-supply-{TARGET}", target_id=TARGET, base_version=1,
+                       user="tester", baseline_template={"title": "L1内容", "sections": [baseline]},
+                       renderer=AlwaysOkRenderer())
+    return asyncio.run(svc.execute(candidate, supply))
+
+
+def m01_power_candidate(base: dict, *, label="总功率", unit="kW", with_ref=True,
+                        slot_id="power", value=None):
+    cand = copy.deepcopy(base)
+    cand["metrics"]["items"].append({"id": "mi-power", "label": label, "value": value,
+                                     "unit": unit, "format": "number", "precision": 1})
+    cand["dataSlots"] = [{"id": slot_id, "label": "总功率", "description": "", "shape": "metric",
+                          "valueType": "number", "required": False, "format": "number",
+                          "precision": 1, "unit": unit, "persisted": True}]
+    if with_ref:
+        cand["slotReferences"] = [{"path": [], "slot": "metric:mi-power", "slotId": slot_id,
+                                   "targetType": "metric"}]
+    return cand
+
+
+def _assert_m01_dynamic(outcome, *, base_items):
+    """M01 动态新增完整判据：仅多一个稳定 ID、原名/kW、合法槽与引用、带数载荷
+    取自该槽模拟结果；原三项逐 ID/顺序/值/单位/格式保留。"""
+    comp = outcome.component_after
+    items = comp.get("metrics", {}).get("items") or []
+    assert [i["id"] for i in items] == ["mi-zero", "mi-neg", "mi-pct", "mi-power"], \
+        f"仅新增一个稳定 ID 且原顺序保留：{[i['id'] for i in items]}"
+    assert items[:3] == base_items, "原三项逐字段保留（含 0/负数/百分比与样式）"
+    power_item = items[3]
+    assert power_item["label"] == "总功率" and power_item["unit"] == "kW", "新项名称与单位"
+    slots = {s.get("id"): s for s in comp.get("dataSlots") or []}
+    assert "power" in slots and slots["power"].get("unit") == "kW" \
+        and slots["power"].get("shape") == "metric", "合法数值槽（metric/kW）"
+    refs = comp.get("slotReferences") or []
+    assert any(r.get("slot") == "metric:mi-power" and r.get("slotId") == "power"
+               and r.get("targetType") == "metric" for r in refs), "引用接到本项与该槽"
+    res = (outcome.supply or {}).get("results", {}).get("power") or {}
+    assert res.get("simulated") is True and res.get("value") is not None, "供数为模拟且值非空"
+    assert isinstance(res.get("window"), dict) and res["window"].get("start"), "供数窗口固定"
+    payload = outcome.preview_payload or {}
+    section = next((s for s in payload.get("sections") or [] if s.get("id") == TARGET), None)
+    assert section is not None, "带数载荷含目标组件"
+    p_items = (section.get("metrics") or {}).get("items") or []
+    p_power = next((i for i in p_items if i.get("id") == "mi-power"), None)
+    assert p_power is not None and p_power.get("value") == res.get("value"), \
+        f"预览载荷值来自该槽模拟结果（{p_power and p_power.get('value')} vs {res.get('value')}）"
+    assert p_power.get("unit") == "kW", "载荷单位 kW"
+    assert outcome.before["metrics"]["items"] == base_items, "基线三项未被预览污染"
+
+
+def test_m01_metric_with_supply(env):
+    """M01（20261222 任务书 §3.2）：在 0/负数/百分比三项基线上新增动态"总功率"。
+    分别省略可选供数与传合法参数；确认前零写入；固定值伪装动态被供数基准
+    切换揭穿；七个反例经同一比较函数必败。"""
+    base = metrics_base()
+    base_items = copy.deepcopy(base["metrics"]["items"])
+    rev_before = env.store.conn.execute("SELECT COUNT(*) FROM proposal_revisions").fetchone()[0]
+    sup_before = env.store.conn.execute("SELECT COUNT(*) FROM supply_records").fetchone()[0]
+
+    # ① 省略可选供数：默认模拟值可用
+    out_omit = run_trial_supply(env, base, m01_power_candidate(base))
+    assert out_omit.ok, [(i.path, i.message) for i in out_omit.issues]
+    _assert_m01_dynamic(out_omit, base_items=base_items)
+    # ② 合法参数 {"power":{"base":120}}：真实带数载荷；不同基准值跟随（非固定值伪装）
+    out120 = run_trial_supply(env, base, m01_power_candidate(base),
+                              {"paramsBySlot": {"power": {"base": 120}}})
+    assert out120.ok, [(i.path, i.message) for i in out120.issues]
+    _assert_m01_dynamic(out120, base_items=base_items)
+    out42 = run_trial_supply(env, base, m01_power_candidate(base),
+                             {"paramsBySlot": {"power": {"base": 42}}})
+    assert out42.ok, [(i.path, i.message) for i in out42.issues]
+    _assert_m01_dynamic(out42, base_items=base_items)
+    v120 = (out120.supply or {}).get("results", {}).get("power", {}).get("value")
+    v42 = (out42.supply or {}).get("results", {}).get("power", {}).get("value")
+    assert v120 != v42, "切换供数基准后数值跟随（固定值伪装动态会被揭穿）"
+    # ③ 确认前不改正式版本：试做不产生修订/供数写入
+    rev_after = env.store.conn.execute("SELECT COUNT(*) FROM proposal_revisions").fetchone()[0]
+    sup_after = env.store.conn.execute("SELECT COUNT(*) FROM supply_records").fetchone()[0]
+    assert (rev_after, sup_after) == (rev_before, sup_before), "确认前零写入"
+
+    # ---- 反例（同一比较函数必败）：对正确结果深拷贝后只破坏一个条件 ----
+    import copy as _copy
+
+    def _expect_fail(tamper, why):
+        bad = _copy.deepcopy(out120)
+        tamper(bad)
+        try:
+            _assert_m01_dynamic(bad, base_items=base_items)
+        except AssertionError:
+            return
+        raise AssertionError(f"反例未被同一判据发现：{why}")
+
+    def _find(items, iid):
+        return next(i for i in items if i.get("id") == iid)
+
+    _expect_fail(lambda o: _find(o.component_after["metrics"]["items"], "mi-power").update(
+        {"label": "总耗电量"}), "加错名称")
+    _expect_fail(lambda o: _find(o.component_after["metrics"]["items"], "mi-power").update(
+        {"unit": "kWh"}), "单位 kWh")
+    _expect_fail(lambda o: o.component_after.update({"slotReferences": []}), "漏引用（载荷无从取值）")
+    _expect_fail(lambda o: [r.update({"slotId": "ghost"}) for r in o.component_after["slotReferences"]],
+                 "接到别的槽")
+    _expect_fail(lambda o: (o.supply["results"]["power"].update({"value": None}),
+                            _find((next(s for s in o.preview_payload["sections"]
+                                        if s.get("id") == TARGET)["metrics"]["items"]),
+                                   "mi-power").update({"value": None})), "空值")
+    _expect_fail(lambda o: _find(o.component_after["metrics"]["items"], "mi-neg").update(
+        {"id": "mi-power", "label": "总功率", "unit": "kW"}), "覆盖第二项（原项丢失）")
+    _expect_fail(lambda o: _find(o.component_after["metrics"]["items"], "mi-neg").update(
+        {"id": "mi-power"}), "重复 ID")
+
+    # ---- 产品侧拒绝：引用指向不存在的槽位 ----
+    bad_ref = m01_power_candidate(base)
+    bad_ref["slotReferences"][0]["slotId"] = "ghost"
+    out_bad = run_trial_supply(env, base, bad_ref)
+    assert not out_bad.ok, "引用接到不存在槽位应被产品拒绝"
+    assert out_bad.code in {"CANDIDATE_INVALID", "SUPPLY_INVALID"}, out_bad.code
+
+
+# ---------------------------------------------------------------------------
+# 20261222 任务书 §3.2：X01/X03/M03/K02 身份与内容配对——全旧项深保留判据，
+# 反例（追加变覆盖 / 移动只换 ID / 兄弟项丢失）经同一比较函数必败。
+# ---------------------------------------------------------------------------
+
+def _expect_fail(fn, why):
+    try:
+        fn()
+    except AssertionError:
+        return
+    raise AssertionError(f"反例未被同一判据发现：{why}")
+
+
+def _assert_old_items_deep(after_items, base_items, *, label):
+    """全部旧项按 ID 深保留（身份↔内容配对），新项只允许追加在尾部。"""
+    n = len(base_items)
+    assert len(after_items) == n + 1, f"{label}: 仅追加一个新项"
+    for old, got in zip(base_items, after_items[:n]):
+        assert got == old, f"{label}: 旧项 {old.get('id')} 逐字段保留（实际 {got}）"
+    assert after_items[n].get("id") not in [i.get("id") for i in base_items], \
+        f"{label}: 新项为稳定新 ID"
+
+
+def test_x01_x03_block_identity_counterexamples(env):
+    """X01/X03：文本块追加与移动——两个旧块全部深保留、内容随块移动；
+    追加变覆盖 / 移动只换 ID / 兄弟项丢失三个反例经同一判据必败。"""
+    base = text_base()
+    base_blocks = copy.deepcopy(base["text"]["blocks"])
+
+    # X01 追加：旧两块深保留
+    cand = copy.deepcopy(base)
+    cand["text"]["blocks"].append({"id": "blk-3", "format": "plain", "content": "巡检完成", "style": {}})
+    out = run_trial(env, base, cand)
+    assert out.ok, [(i.path, i.message) for i in out.issues]
+    _assert_old_items_deep(out.component_after["text"]["blocks"], base_blocks, label="X01追加")
+
+    # X03 移动：身份与内容配对（两块都完整，仅顺序改变）
+    cand = copy.deepcopy(base)
+    cand["text"]["blocks"].reverse()
+    out = run_trial(env, base, cand)
+    assert out.ok, [(i.path, i.message) for i in out.issues]
+    moved = out.component_after["text"]["blocks"]
+    assert [b["id"] for b in moved] == ["blk-2", "blk-1"], "顺序对调"
+    assert moved[0] == base_blocks[1] and moved[1] == base_blocks[0], "内容/样式随块移动（逐字段）"
+
+    # 反例①：追加变覆盖（新内容写进旧块、总数不变）
+    covered = copy.deepcopy(out.component_after)
+    covered["text"]["blocks"] = [copy.deepcopy(base_blocks[0]),
+                                 {"id": "blk-2", "format": "plain", "content": "巡检完成", "style": {}}]
+    _expect_fail(lambda: _assert_old_items_deep(covered["text"]["blocks"], base_blocks, label="覆盖"),
+                 "追加变覆盖")
+    # 反例②：移动只换 ID（内容留在原位，身份标签互换）
+    swapped_id = copy.deepcopy(out.component_after)
+    swapped_id["text"]["blocks"][0]["id"] = "blk-1"
+    swapped_id["text"]["blocks"][1]["id"] = "blk-2"
+    def _pair(after_items):
+        assert [b["id"] for b in after_items] == ["blk-2", "blk-1"], "顺序对调"
+        assert after_items[0] == base_blocks[1] and after_items[1] == base_blocks[0], "内容随块"
+    _expect_fail(lambda: _pair(swapped_id["text"]["blocks"]), "移动只换 ID")
+    # 反例③：兄弟项丢失（旧块一被删、块数靠新增补齐）
+    lost = copy.deepcopy(out.component_after)
+    lost["text"]["blocks"] = [copy.deepcopy(base_blocks[1]),
+                              {"id": "blk-3", "format": "plain", "content": "巡检完成", "style": {}}]
+    _expect_fail(lambda: _assert_old_items_deep(lost["text"]["blocks"], base_blocks, label="丢失"),
+                 "兄弟项丢失")
+
+
+def test_m03_reorder_identity_counterexamples(env):
+    """M03：指标项移序——对调双方都逐字段随项移动；只换 ID 的伪装必败。"""
+    base = metrics_base()
+    base_items = copy.deepcopy(base["metrics"]["items"])
+    cand = copy.deepcopy(base)
+    items = cand["metrics"]["items"]
+    items[1], items[0] = items[0], items[1]
+    out = run_trial(env, base, cand)
+    assert out.ok, [(i.path, i.message) for i in out.issues]
+    after = out.component_after["metrics"]["items"]
+    assert [i["id"] for i in after] == ["mi-neg", "mi-zero", "mi-pct"], "移序顺序"
+    assert after[0] == base_items[1] and after[1] == base_items[0] and after[2] == base_items[2], \
+        "身份/值/单位随项移动（全部三项逐字段）"
+
+    def _assert_order(after_items):
+        assert [i["id"] for i in after_items] == ["mi-neg", "mi-zero", "mi-pct"]
+        assert after_items[0] == base_items[1] and after_items[1] == base_items[0]
+
+    only_id = copy.deepcopy(after)
+    only_id[0] = dict(base_items[0], id="mi-neg")   # 内容没跟身份走
+    _expect_fail(lambda: _assert_order(only_id), "移动只换 ID")
+
+
+def test_k02_add_child_counterexamples(env):
+    """K02：卡内加子项——两个原子项逐字段保留、外层 layout 不动；
+    兄弟项内容被静默改写的伪装必败。"""
+    base = custom_base()
+    base_children = copy.deepcopy(base["custom"]["items"])
+    cand = copy.deepcopy(base)
+    cand["custom"]["grid"] = {"columns": 3, "rows": 2, "gap": 8}
+    cand["custom"]["items"].append({"id": "cust-new", "title": "新折线", "type": "line", "showTitle": True,
+                                    "layout": {"x": 0, "y": 1, "w": 1, "h": 1},
+                                    "options": {"series": [{"type": "line", "data": [5]}]}})
+    out = run_trial(env, base, cand)
+    assert out.ok, [(i.path, i.message) for i in out.issues]
+    _assert_old_items_deep(out.component_after["custom"]["items"], base_children, label="K02加子项")
+    common_isolation(base, out.component_after)
+
+    def _assert_children(children):
+        _assert_old_items_deep(children, base_children, label="K02")
+
+    silently_changed = copy.deepcopy(out.component_after)
+    silently_changed["custom"]["items"][1] = dict(base_children[1], title="说明（被改）")
+    _expect_fail(lambda: _assert_children(silently_changed["custom"]["items"]), "兄弟项内容被静默改写")
+    dropped = copy.deepcopy(out.component_after)
+    dropped["custom"]["items"] = [base_children[0], dropped["custom"]["items"][2]]
+    _expect_fail(lambda: _assert_children(dropped["custom"]["items"]), "兄弟项丢失")

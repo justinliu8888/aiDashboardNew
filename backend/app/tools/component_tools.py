@@ -60,7 +60,14 @@ TRIAL_COMPONENT_CHANGE_SPEC = {
                 },
                 "supply": {
                     "type": "object",
-                    "description": "可选：模拟供数参数 {period, paramsBySlot}",
+                    "description": (
+                        "可选，可整体省略（省略=沿用默认模拟参数）。提供时必须是对象："
+                        "{period, paramsBySlot}；period 取 yesterday|last7days|last30days；"
+                        "paramsBySlot 是「槽位ID→参数对象」的映射，每个槽位参数必须是对象，"
+                        '示例 {"paramsBySlot":{"power":{"base":120}}}；'
+                        "base 是生成基准（不是最终读数），基准 0 的写法是 {\"base\":0}；"
+                        "paramsBySlot 的值不能直接写数字/字符串/数组/null"
+                    ),
                 },
             },
             "required": ["componentAfter"],

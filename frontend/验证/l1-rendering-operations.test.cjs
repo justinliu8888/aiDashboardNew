@@ -179,19 +179,73 @@ test('CAP.M-columns-boundary: columns 非法（0/7/auto合法）被拒', () => {
   assert.equal(run(`validateMetricsConfig(Object.assign(defaultMetricsConfig(), {columns:'auto'}))`), '');
 });
 
-test('CAP.T01/add-column: 新增湿度列（唯一key）合法，原列保留', () => {
+test('CAP.T01/add-column: 新增湿度列（唯一key）合法，原列按 key 完整保留且逐行有不同湿度值', () => {
   const out = run(`
     (function(){
-      const next = JSON.parse(JSON.stringify(baseTableConfig()));
-      const original = JSON.stringify(next.columns);
+      const base = baseTableConfig();
+      const next = JSON.parse(JSON.stringify(base));
+      // 原列按 key 完整保留的**独立快照**（逐列深比较基准）
+      const originalCols = JSON.parse(JSON.stringify(base.columns));
       next.columns.push({id:'col-humidity', key:'humidity', title:'湿度', type:'number'});
-      return JSON.stringify({err: validateTableConfig(next), keys: next.columns.map(c=>c.key), originalKept: original !== JSON.stringify(next.columns)});
+      // 逐行给不同湿度值（行对齐核对基准）
+      next.rows[0].humidity = 41.2; next.rows[1].humidity = 55.7; next.rows[2].humidity = 63.9;
+      return JSON.stringify({
+        err: validateTableConfig(next),
+        keys: next.columns.map(c=>c.key),
+        originalCols,
+        keptCols: next.columns.slice(0, originalCols.length),
+        ids: next.columns.map(c=>c.id),
+        perRow: next.rows.map(r=>({time:r.time, humidity:r.humidity})),
+        rendered: (function(){
+          const html = renderTableComponent({id:'t', type:'table', table: next});
+          return { hasHumidityHeader: html.includes('>湿度<'),
+                   rowTexts: next.rows.map(r => String(r.time) + '|' + String(r.humidity)) };
+        })()
+      });
     })()
   `);
   const parsed = JSON.parse(out);
   assert.equal(parsed.err, '');
-  assert.ok(parsed.keys.includes('humidity'));
-  assert.equal(parsed.originalKept, true);
+  assert.ok(parsed.keys.includes('humidity'), '湿度列已加入');
+  assert.equal(new Set(parsed.ids).size, parsed.ids.length, '列 id 唯一');
+  assert.equal(new Set(parsed.keys).size, parsed.keys.length, '列 key 唯一');
+  // 修复原弱断言：originalKept 曾是「整体字符串不相等」恒真——改为原列逐列深比较
+  assert.deepEqual(parsed.keptCols, parsed.originalCols, '原四列逐列完整保留（含 visible:false 的备注列）');
+  // 逐行不同湿度值且与行对齐（时间列配对）
+  const hum = parsed.perRow.map(r => r.humidity);
+  assert.deepEqual(hum, [41.2, 55.7, 63.9], '三行湿度互不相同');
+  assert.deepEqual(parsed.perRow.map(r => r.time), ['08:00', '09:00', '10:00'], '湿度与行按 time 对齐');
+  assert.equal(parsed.rendered.hasHumidityHeader, true, '渲染表头含湿度');
+});
+
+test('CAP.T01/add-column-counters: 湿度列判据的反例必败（删旧列同加/两行值互换）', () => {
+  const mk = (mutate) => run(`
+    (function(){
+      const next = JSON.parse(JSON.stringify(baseTableConfig()));
+      (${mutate})(next);
+      return JSON.stringify({keys: next.columns.map(c=>c.key), perRow: next.rows.map(r=>({time:r.time, humidity:r.humidity}))});
+    })()
+  `);
+  const expectFail = (mutate, why, checker) => {
+    let out;
+    try { out = JSON.parse(mk(mutate)); checker(out); }
+    catch (e) { return; }
+    throw new Error('反例未被同一判据发现：' + why);
+  };
+  // 反例①：删除旧列同时加湿度列（原列未完整保留）
+  expectFail(`(next)=>{ next.columns=next.columns.filter(c=>c.key!=='temp'); next.columns.push({id:'col-humidity',key:'humidity',title:'湿度',type:'number'}); }`,
+    '删旧列同加湿度列',
+    (out) => {
+      assert.ok(out.keys.includes('humidity'));
+      assert.ok(out.keys.includes('temp'), '同一判据要求原列完整保留');
+    });
+  // 反例②：两行湿度值互换（行对齐被破坏）
+  expectFail(`(next)=>{ next.columns.push({id:'col-humidity',key:'humidity',title:'湿度',type:'number'}); next.rows[0].humidity=55.7; next.rows[1].humidity=41.2; next.rows[2].humidity=63.9; }`,
+    '两行值互换',
+    (out) => {
+      assert.deepEqual(out.perRow.map(r=>r.humidity), [55.7, 41.2, 63.9]);
+      assert.deepEqual(out.perRow.map(r=>r.humidity), [41.2, 55.7, 63.9], '同一判据要求逐行 humidity=[41.2,55.7,63.9]');
+    });
 });
 
 test('CAP.T02/delete-column: 删除说明列，其他列/行完整', () => {
@@ -784,6 +838,26 @@ test('CAP.J02-J05/validate: 合法配置通过/语法错与未知字段拒绝（
     })()
   `);
   assert.ok(String(badSyntax).length > 0, 'JSON 语法错可见');
+  // J05 生产路径：saveComponentCode 内 JSON.parse 失败 → 「JSON 格式错误：+V8 位置信息」
+  const syntaxProd = run(`
+    (function(){
+      page = 'design'; busy = false;
+      componentCodeDraft = {id:'comp-a', version: state.version, reportId: state.activeReportId};
+      document.querySelector('#component-json').value = '{"id": comp-a}';
+      saveComponentCode();
+      return document.querySelector('#component-json-error').textContent;
+    })()
+  `);
+  assert.match(String(syntaxProd), /JSON 格式错误/, `生产保存路径给出语法错（实际 ${syntaxProd}）`);
+  // 定位口径=出错 token 与原文片段均回显（V8 SyntaxError 契约）：
+  assert.match(String(syntaxProd), /comp-a/, '错误回显出错 token（可定位到出错内容）');
+  assert.match(String(syntaxProd), /\{"id": comp-a\}/, '错误回显原文片段（可定位到出错位置上下文）');
+  // 反例：不含出错内容与原文的报错必须被同一判据拒绝
+  let caught = false;
+  try { assert.match('JSON 格式错误：语法不合法', /comp-a/); } catch { caught = true; }
+  assert.ok(caught, '反例（无出错内容回显）未被同一判据发现');
+  // 清理草稿，避免影响后续 J 用例
+  run(`componentCodeDraft = null;`);
   // 事实记录：未知顶层字段由后端契约拒绝（component_contract.py:741-749，J 组后端节点），
   // 前端 validateComponentCode 不检查未知顶层键——这里核对越界 layout 的前端拒绝分支：
   const overLayout = run(`

@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import json
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CSS = """
@@ -46,10 +47,17 @@ def esc(s) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
-def batch_summary(batch_dir: Path) -> dict:
-    meta = _load(batch_dir / "批次.json") or {}
-    rows = _load_rows(batch_dir / "results.jsonl")
-    statuses = [r.get("status") for r in rows]
+def batch_summary(batch_dir: Path, meta: dict) -> dict:
+    summary = meta.get("summary") or {}
+    if meta["layer"] == 1 and all(k in summary for k in ("executed", "passed", "unverified")):
+        # 第一层 results.jsonl 只包含有详情页的执行项，正式关卡总数以批次元数据为准。
+        executed, passed, unverified = (summary[k] for k in ("executed", "passed", "unverified"))
+        failed = summary.get("failed", summary.get("businessFailed", 0))
+    else:
+        statuses = [r.get("status") for r in _load_rows(batch_dir / "results.jsonl")]
+        executed, passed = len(statuses), statuses.count("PASS")
+        failed = statuses.count("BUSINESS_FAIL") + statuses.count("FAIL")
+        unverified = executed - passed - failed
     return {
         "batch": meta.get("batch") or batch_dir.name,
         "dir": batch_dir,
@@ -57,11 +65,13 @@ def batch_summary(batch_dir: Path) -> dict:
         "mode": meta.get("mode"),
         "startedAt": meta.get("startedAt"),
         "status": meta.get("status", "unknown"),
-        "selected": meta.get("summary", {}).get("selected", meta.get("selected")),
-        "executed": len(rows),
-        "passed": statuses.count("PASS"),
-        "failed": statuses.count("BUSINESS_FAIL") + statuses.count("FAIL"),
-        "unverified": len([s for s in statuses if s not in {"PASS", "BUSINESS_FAIL"}]),
+        "selected": summary.get("selected", meta.get("selected")),
+        "executed": executed,
+        "passed": passed,
+        "failed": failed,
+        "unverified": unverified,
+        "capability": meta.get("capability"),
+        "capId": meta.get("capId"),
         "hasReport": (batch_dir / "查看报告.html").exists(),
     }
 
@@ -88,28 +98,48 @@ def _load_rows(p: Path) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 def render_root(root_dir: Path) -> Path:
-    batches = sorted([d for d in root_dir.iterdir() if d.is_dir()
-                      and d.name.startswith("level0") and not d.name.startswith("level0_")],
-                     key=lambda d: d.name)
-    # level0X_* 目录名固定为 level0{layer}_{ts}_{serial}
-    entries = [batch_summary(d) for d in batches if (d / "批次.json").exists()]
+    indexed = {}
+    for manifest in root_dir.rglob("批次.json"):
+        batch_dir = manifest.parent
+        if not batch_dir.name.startswith(("level01_", "level02_")):
+            continue
+        meta = _load(manifest)
+        if not isinstance(meta, dict) or meta.get("layer") not in (1, 2):
+            continue
+        entry = batch_summary(batch_dir, meta)
+        relative_dir = batch_dir.relative_to(root_dir)
+        key = (entry["layer"], entry["mode"], entry["batch"])
+        # 同一批次的证据副本只占一行，优先选有报告且目录更浅的存档。
+        rank = (not entry["hasReport"], len(relative_dir.parts), relative_dir.as_posix())
+        if key not in indexed or rank < indexed[key][0]:
+            indexed[key] = (rank, entry)
+    entries = sorted((entry for _, entry in indexed.values()),
+                     key=lambda e: (e["startedAt"] or "", e["batch"]), reverse=True)
     out = []
     out.append("<!doctype html><meta charset='utf-8'><title>两层验收报告入口</title>")
     out.append(f"<style>{CSS}</style>")
     out.append("<header><h1>智能报表首版两层验收 · 报告入口</h1>"
                "<div class='sub'>总入口 → 独立批次 → 用例详情 → 原图/原始证据；全目录可复制离线打开</div></header><main>")
-    out.append("<div class='card'><h2>批次导航</h2><table><tr><th>批次</th><th>层/模式</th>"
-               "<th>开始(CST)</th><th>选中/执行</th><th>通过</th><th>失败</th><th>未验证</th><th>入口</th></tr>")
+    out.append("<div class='card' id='batches'><h2>批次导航</h2><table><tr><th>批次</th><th>层/模式</th>"
+               "<th>开始（UTC）</th><th>选中/执行</th><th>通过</th><th>失败</th><th>未验证</th><th>入口</th></tr>")
     if not entries:
         out.append("<tr><td colspan='8'>暂无批次</td></tr>")
     for e in entries:
-        rel = e["dir"].name
+        rel = esc(_urlparse.quote(e["dir"].relative_to(root_dir).as_posix()))
         links = []
         if (e["dir"] / "查看报告.html").exists():
             links.append(f"<a href='{rel}/查看报告.html'>查看报告</a>")
         if (e["dir"] / "实时进度.html").exists():
             links.append(f"<a href='{rel}/实时进度.html'>实时进度</a>")
-        out.append(f"<tr><td>{esc(e['batch'])}</td><td>L{e['layer']}/{e['mode']}</td>"
+        if (e["dir"] / "能力账本.html").exists():
+            links.append(f"<a href='{rel}/能力账本.html'>能力账本</a>")
+        scope = ""
+        if cap := e["capability"]:
+            scope = (f"<div class='kv'>全量 · 分支通过 {esc(cap.get('branchPass'))}/{esc(cap.get('branchTotal'))}"
+                     f" · 受阻能力 {esc(cap.get('blocked'))}</div>")
+        elif e["capId"]:
+            scope = f"<div class='kv'>单能力 · {esc(e['capId'])}</div>"
+        out.append(f"<tr><td>{esc(e['batch'])}{scope}</td><td>L{e['layer']}/{esc(e['mode'])}</td>"
                    f"<td>{esc((e['startedAt'] or '')[:19])}</td><td>{e['selected']}/{e['executed']}</td>"
                    f"<td class='ok'>{e['passed']}</td><td class='bad'>{e['failed']}</td>"
                    f"<td class='warn'>{e['unverified']}</td><td>{' · '.join(links) or '—'}</td></tr>")
@@ -127,6 +157,7 @@ def render_batch(batch_dir: Path) -> Path:
     meta = _load(batch_dir / "批次.json") or {}
     rows = _load_rows(batch_dir / "results.jsonl")
     summary = meta.get("summary") or {}
+    is_l1 = meta.get("layer") == 1
     out = []
     out.append("<!doctype html><meta charset='utf-8'><title>批次报告</title>")
     out.append(f"<style>{CSS}</style><script>"
@@ -139,18 +170,52 @@ def render_batch(batch_dir: Path) -> Path:
                f"<div class='sub'>L{esc(meta.get('layer'))} · {esc(meta.get('mode'))} · 开始 {esc((meta.get('startedAt') or '')[:19])} · "
                f"服务 {esc(((meta.get('server') or {}).get('baseUrl') or ''))} · 模式核对 {esc(json.dumps(((meta.get('server') or {}).get('modeProbe') or {}).get('info', {}), ensure_ascii=False)[:120])}</div></header><main>")
     s = summary
-    out.append("<div class='card'><h2>数量分账（选择 = 通过 + 失败 + 未验证）</h2>"
-               f"<p>选中 {s.get('selected')} · 有效执行 {s.get('executed')} · "
-               f"<span class='ok'>通过 {s.get('passed')}</span> · "
-               f"<span class='bad'>业务失败 {s.get('failed')}</span> · "
-               f"<span class='warn'>未验证(缺证等) {s.get('unverified')}</span> · "
-               f"含NOT_REACHED检查的用例 {s.get('notReached')}</p>"
-               "<p class='kv'>skip/xfail/空用例/collect-only不计通过；跑完与业务全通过分列。</p></div>")
-    out.append("<div class='card'><h2>测试范围与未测范围</h2>"
-               f"<p>本批选中 {s.get('selected')} 条（见 用例清单.json 冻结清单）；"
-               "未在本批的计划格/组合/上下文/固定脚本见覆盖差集.json 与 09测评章节计划矩阵，保留分母不计通过。</p>"
-               f"<p class='kv'>代码指纹 {esc(json.dumps(meta.get('sourceFingerprint') or {}, ensure_ascii=False)[:200])}</p></div>")
-    out.append("<div class='card'><h2>用例列表</h2>"
+    if is_l1:
+        checks = _load(batch_dir / "检查结果.json") or []
+        out.append("<div class='card'><h2>第一层验收结果</h2>")
+        if (batch_dir / "逐测试结果.html").is_file():
+            out.append("<p><a href='逐测试结果.html'>查看逐测试结果</a> · 按测试名称、状态或执行组查找。</p>")
+        if (batch_dir / "能力账本.html").is_file():
+            out.append("<p><a href='能力账本.html'>查看逐能力和逐分支结果</a></p>")
+        if checks:
+            cases_by_check: dict[str, set[str]] = {}
+            for row in rows:
+                for check in row.get("checks", []):
+                    check_id, case_id = check.get("checkId"), row.get("caseId")
+                    if check_id and case_id:
+                        cases_by_check.setdefault(check_id, set()).add(case_id)
+            out.append("<h3>正式关卡</h3><table><tr><th>关卡</th><th>Case ID</th><th>结果</th><th>实测</th></tr>")
+            for check in checks:
+                check_id = check.get("checkId")
+                case_links = [
+                    f"<a href='cases/{esc(_urlparse.quote(case_id, safe=''))}/查看详情.html'>{esc(case_id)}</a>"
+                    for case_id in sorted(cases_by_check.get(check_id, ()))
+                ]
+                case_cell = " · ".join(case_links) or "无独立执行组"
+                if not case_links and check_id == "L1.K30覆盖映射" and (batch_dir / "节点映射.json").is_file():
+                    case_cell += " · <a href='节点映射.json'>查看节点映射</a>"
+                status = esc(check.get("status"))
+                out.append(f"<tr><td>{esc(check_id)}</td><td>{case_cell}</td>"
+                           f"<td><span class='badge {status}'>{status}</span></td>"
+                           f"<td>{esc(check.get('actual'))}</td></tr>")
+            out.append("</table>")
+        elif meta.get("capId"):
+            out.append(f"<p>{esc(meta['capId'])} · 分支通过 {esc(s.get('passed'))}/{esc(s.get('selected'))}"
+                       f" · 未验证 {esc(s.get('unverified'))}</p>")
+        out.append("</div>")
+    else:
+        out.append("<div class='card'><h2>数量分账（选择 = 通过 + 失败 + 未验证）</h2>"
+                   f"<p>选中 {s.get('selected')} · 有效执行 {s.get('executed')} · "
+                   f"<span class='ok'>通过 {s.get('passed')}</span> · "
+                   f"<span class='bad'>业务失败 {s.get('failed')}</span> · "
+                   f"<span class='warn'>未验证(缺证等) {s.get('unverified')}</span> · "
+                   f"含NOT_REACHED检查的用例 {s.get('notReached')}</p>"
+                   "<p class='kv'>skip/xfail/空用例/collect-only不计通过；跑完与业务全通过分列。</p></div>")
+        out.append("<div class='card'><h2>测试范围与未测范围</h2>"
+                   f"<p>本批选中 {s.get('selected')} 条（见 用例清单.json 冻结清单）；"
+                   "未在本批的计划格/组合/上下文/固定脚本见覆盖差集.json 与 09测评章节计划矩阵，保留分母不计通过。</p>"
+                   f"<p class='kv'>代码指纹 {esc(json.dumps(meta.get('sourceFingerprint') or {}, ensure_ascii=False)[:200])}</p></div>")
+    out.append(("<div class='card'><h2>执行组日志</h2>" if is_l1 else "<div class='card'><h2>用例列表</h2>") +
                "<p>筛选：<a href=\"javascript:flt('all')\">全部</a> · "
                "<a href=\"javascript:flt('PASS')\">通过</a> · "
                "<a href=\"javascript:flt('BUSINESS_FAIL')\">业务失败</a> · "
@@ -272,6 +337,85 @@ def render_case(batch_dir: Path, case_id: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
+def render_l1_test_results(batch_dir: Path) -> None:
+    from .l1_ledger import _junit_nodeid, result_evidence_files
+
+    page = batch_dir / "逐测试结果.html"
+    evidence = result_evidence_files(batch_dir)
+    if not evidence:
+        page.unlink(missing_ok=True)
+        return
+    out = [
+        "<!doctype html><meta charset='utf-8'><title>第一层逐测试结果</title>",
+        f"<style>{CSS}td code{{overflow-wrap:anywhere}} input{{width:min(420px, 100%)}}</style>",
+        "<header><h1>第一层逐测试结果</h1>"
+        f"<div class='sub'>{esc(batch_dir.name)}</div></header><main>",
+        "<div class='card'><p><a href='查看报告.html'>返回批次报告</a></p>"
+        "<p>按执行证据逐条列出。关键回归中的测试会单独再执行一次。</p>"
+        "<label>查找测试 <input id='query' type='search' placeholder='测试名、路径或 CAP 编号'></label> "
+        "<label>状态 <select id='status'><option value=''>全部</option><option>PASS</option>"
+        "<option>FAIL</option><option>SKIP</option><option>EVIDENCE_MISSING</option></select></label></div>",
+    ]
+    titles = {"backend.xml": "后端全量（pytest）", "critical.xml": "关键回归重复核验",
+              "node-results.json": "前端协议测试（Node）"}
+    out.append("<div class='card'>" + " · ".join(
+        f"<a href='#group-{idx}'>{esc(titles.get(file.name, file.name))}</a>"
+        for idx, file in enumerate(evidence)) + "</div>")
+    for idx, file in enumerate(evidence):
+        source = esc(_urlparse.quote(file.relative_to(batch_dir).as_posix()))
+        out.append(f"<section class='card' id='group-{idx}'><h2>{esc(titles.get(file.name, file.name))}</h2>"
+                   f"<p><a href='{source}'>原始证据 {esc(file.name)}</a></p>")
+        tests = []
+        try:
+            if file.suffix == ".xml":
+                for tc in ET.parse(file).iter("testcase"):
+                    node_id = _junit_nodeid(tc, tc.get("classname", "").split("#")[0].replace(".", "/"))
+                    failure = next((item for item in tc if item.tag in {"failure", "error"}), None)
+                    skipped = tc.find("skipped")
+                    issue = failure if failure is not None else skipped
+                    status = "FAIL" if failure is not None else "SKIP" if skipped is not None else "PASS"
+                    note = ((issue.get("message") or issue.text or "").strip() if issue is not None else "")
+                    duration = tc.get("time")
+                    tests.append((node_id, status, f"{duration} s" if duration else "—", note))
+            else:
+                payload = json.loads(file.read_text(encoding="utf-8"))
+                rows = payload.get("results", []) if isinstance(payload, dict) else payload
+                for row in rows:
+                    status = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIP"}.get(
+                        row.get("status"), "EVIDENCE_MISSING")
+                    if status == "PASS" and not row.get("matchedName"):
+                        status = "EVIDENCE_MISSING"
+                    duration = row.get("durationMs")
+                    note = row.get("reason") or row.get("matchedName") or ""
+                    tests.append((f"{row.get('file', '')}::{row.get('name', '')}",
+                                  status, f"{duration} ms" if duration is not None else "—", note))
+        except (ValueError, ET.ParseError, OSError):
+            out.append("<p class='warn'>无法读取逐条执行证据。</p></section>")
+            continue
+        out.append(f"<p>{len(tests)} 条执行记录</p>"
+                   "<table><tr><th>测试节点</th><th>结果</th><th>耗时</th><th>证据说明</th></tr>")
+        for node_id, status, duration, note in tests:
+            badge = "NOT_RUN" if status == "SKIP" else status
+            out.append(f"<tr data-result='{status}'><td><code>{esc(node_id)}</code></td>"
+                       f"<td><span class='badge {badge}'>{status}</span></td>"
+                       f"<td>{esc(duration)}</td><td>{esc(note)}</td></tr>")
+        out.append("</table></section>")
+    out.append("""</main><script>
+const query = document.querySelector('#query');
+const status = document.querySelector('#status');
+function filterTests() {
+    const needle = query.value.trim().toLowerCase();
+    for (const row of document.querySelectorAll('tr[data-result]')) {
+        row.hidden = !row.cells[0].textContent.toLowerCase().includes(needle)
+                  || (status.value !== '' && row.dataset.result !== status.value);
+    }
+}
+query.addEventListener('input', filterTests);
+status.addEventListener('change', filterTests);
+</script>""")
+    page.write_text("\n".join(out), encoding="utf-8")
+
+
 def render_l1_ledger(batch_dir: Path) -> Path | None:
     """L1 批次能力账本页：逐能力/逐分支结果 + 受阻明细 + 身份信息（封账交付）。"""
     ledger_path = batch_dir / "覆盖账本.json"
@@ -330,16 +474,10 @@ def render_l1_ledger(batch_dir: Path) -> Path | None:
 
 
 def render_all(batch_dir: Path) -> None:
+    if (_load(batch_dir / "批次.json") or {}).get("layer") == 1:
+        render_l1_test_results(batch_dir)
+        render_l1_ledger(batch_dir)
     render_batch(batch_dir)
-    ledger_page = render_l1_ledger(batch_dir)
-    if ledger_page is not None and (batch_dir / "查看报告.html").exists():
-        # 总览插入能力账本入口
-        overview = (batch_dir / "查看报告.html").read_text(encoding="utf-8")
-        if "能力账本.html" not in overview:
-            entry = ("<div class='card'><h2>第一层能力账本</h2>"
-                     "<p><a href='能力账本.html'>打开逐能力/逐分支账本</a>（含受阻明细与layer2Only登记）</p></div>")
-            overview = overview.replace("<main>", "<main>" + entry, 1)
-            (batch_dir / "查看报告.html").write_text(overview, encoding="utf-8")
     rows = _load_rows(batch_dir / "results.jsonl")
     seen = []
     for r in rows:
@@ -445,6 +583,9 @@ def check_assets(batch_dir: Path) -> list[str]:
     # 每个详情页/批次页/总入口的HTML链接逐页核对
     pages = [batch_dir / "查看报告.html", batch_dir / "实时进度.html",
              batch_dir.parent / "查看报告.html"]
+    test_results_page = batch_dir / "逐测试结果.html"
+    if test_results_page.exists():
+        pages.append(test_results_page)
     for cid in {r["caseId"] for r in rows}:
         pages.append(batch_dir / "cases" / cid / "查看详情.html")
     for page in pages:

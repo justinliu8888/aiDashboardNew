@@ -145,8 +145,12 @@ class TrialService:
         supply_plan = supply_plan or {}
         explicit_window = supply_plan.get("window") if isinstance(supply_plan.get("window"), dict) else None
         explicit_period = str(supply_plan.get("period") or "")
-        params_by_slot = dict(supply_plan.get("paramsBySlot")
-                              or self.conditions.get("paramsBySlot") or {})
+        # 20261222：paramsBySlot 仅接受映射；execute 已在入口做严格结构校验，
+        # 这里对服务端继承（conditions/历史签名）保持宽松缺省语义（旧记录兼容）。
+        request_pb = supply_plan.get("paramsBySlot")
+        conditions_pb = self.conditions.get("paramsBySlot")
+        params_by_slot = dict(request_pb if isinstance(request_pb, dict) else
+                              (conditions_pb if isinstance(conditions_pb, dict) else {}))
         inherited = False
         inherited_window = None
         # A2/A4.3：候选没有显式时间输入（含 conditions 继承的相对语义）时，
@@ -261,11 +265,27 @@ class TrialService:
             return None
         if canonical_sha256(after) != canonical_sha256(last.component_after):
             return None
-        plan = supply_plan or {}
+        # 20261222 定向补修：复用入口与工具/直接候选共用**同一份**规则——
+        # 在任何宽松比较之前先跑 validate_supply_plan（原始值，不做 or {} 洗白）。
+        # 显式 false/0/""/[]/父层标量/逐槽标量等非法输入一律返回 None，
+        # 让调用方完整执行一次并由 execute 返回 SUPPLY_INVALID+路径；
+        # 严禁非法输入被当成缺省或复用 lastValid 冒充通过。此前此处只有
+        # 父层/pb 两层临时类型检查，逐槽值等规则与 execute 不一致。
+        supply_errors = simulated_data.validate_supply_plan(supply_plan, last.component_after)
+        if supply_errors:
+            return None
+        plan = supply_plan if isinstance(supply_plan, dict) else {}
+        plan_pb = plan.get("paramsBySlot")
+        if plan_pb is not None and not isinstance(plan_pb, dict):
+            return None
         last_plan = (last.observation or {}).get("supplyPlan") or {}
         if str(plan.get("period") or "") != str(last_plan.get("period") or ""):
             return None
-        if dict(plan.get("paramsBySlot") or {}) != dict(last_plan.get("paramsBySlot") or {}):
+        # 逐槽参数映射比较（防御历史遗留的非映射值：按缺省处理，不抛异常）
+        last_pb = (last_plan or {}).get("paramsBySlot")
+        plan_pb_norm = dict(plan_pb) if isinstance(plan_pb, dict) else {}
+        last_pb_norm = dict(last_pb) if isinstance(last_pb, dict) else {}
+        if plan_pb_norm != last_pb_norm:
             return None
         # A2：显式 supply.window 与已接受试做的实际窗口不同 → 不得复用旧结果。
         plan_window = plan.get("window") if isinstance(plan.get("window"), dict) else None
@@ -317,6 +337,19 @@ class TrialService:
             for err in errors:
                 issues.append(TrialIssue("contract", "$", err))
             return self._fail("CANDIDATE_INVALID", issues)
+
+        # 2.5) 供数计划结构校验（20261222 任务书 §2）：模型输入的 supply 必须是
+        # 对象、paramsBySlot 必须是「槽位ID→参数对象」映射。此前父层/逐槽值
+        # 类型错误会在 _supply_context（try 外）与模拟供数内部抛未捕获
+        # TypeError/AttributeError（页面 500 INTERNAL_ERROR），或因
+        # `0 or {}`/`None or {}` 静默使用默认数值。结构合法后才进入窗口解析
+        # 与默认值替换；错误返回 SUPPLY_INVALID + 准确路径 + 可执行修正示例，
+        # 不写缓存、不推进修订，模型可在同一预算内收到反馈并纠正。
+        supply_plan_errors = simulated_data.validate_supply_plan(supply_plan, after)
+        if supply_plan_errors:
+            self.trial.attempt_failed(after, "SUPPLY_INVALID")
+            return self._fail("SUPPLY_INVALID", [
+                TrialIssue("supply", path, message) for path, message in supply_plan_errors])
 
         # 3) 固定供数（参数契约/窗口错误作为可纠正 Observation 返回）
         period, params_by_slot, inherited, inherited_window = self._supply_context(supply_plan, after)

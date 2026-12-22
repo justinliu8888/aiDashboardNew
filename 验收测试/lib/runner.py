@@ -28,9 +28,12 @@ def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def default_output_root() -> Path:
+    return REPO_ROOT.parent / "智能体设计" / "详细设计" / "09测评章节" / "验收结果"
+
+
 def output_root() -> Path:
-    return Path(os.environ.get("REPORT_EVAL_OUTPUT_ROOT",
-                               REPO_ROOT.parent / "智能体设计" / "详细设计" / "09测评章节" / "验收结果"))
+    return Path(os.environ.get("REPORT_EVAL_OUTPUT_ROOT", default_output_root()))
 
 
 def new_batch_dir(layer: int, mode: str) -> Path:

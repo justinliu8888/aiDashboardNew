@@ -340,6 +340,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     class ClearScriptBody(BaseModel):
         clearOutputs: bool = True
 
+    class ModelInputsBody(BaseModel):
+        tail: int = 6
+
     class PublishBody(BaseModel):
         designVersion: int
         comment: str = ""
@@ -1668,10 +1671,35 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                     for i, tc in enumerate(turn["toolCalls"])]})
             elif "content" in turn:
                 client.scripted_turns.append({"content": str(turn["content"])})
+            elif "whenInputContains" in turn:
+                # 条件脚本（20261222 定向补修）：透传给替身模型——读到指定文本才给 then 回合
+                client.scripted_turns.append({
+                    "whenInputContains": str(turn["whenInputContains"]),
+                    "then": turn.get("then") if isinstance(turn.get("then"), dict) else {},
+                    "otherwise": turn.get("otherwise") if isinstance(turn.get("otherwise"), dict) else {},
+                })
             else:
                 raise HTTPException(status_code=422, detail={
                     "code": "VALIDATION_ERROR", "message": "turn 需要 toolCalls 或 content"})
         return {"armed": len(body.turns)}
+
+    @app.post("/api/system/test-support/model-inputs")
+    async def model_inputs(body: ModelInputsBody | None = None) -> dict:
+        """读取替身模型实际收到的输入轮次（20261222 定向补修第二关）。
+
+        用于验证"模型下一轮真实读到错误路径"——只看 SSE 阶段事件或页面文案
+        不算数。仅测试支撑启用时可用；返回最近 tail 轮。
+        """
+        if not _fixture_allowed():
+            raise HTTPException(status_code=403, detail={
+                "code": "TEST_SUPPORT_DISABLED", "message": "测试支撑未启用"})
+        client = agent._fake
+        if not hasattr(client, "received_turns"):
+            raise HTTPException(status_code=400, detail={
+                "code": "UNSUPPORTED", "message": "当前模型实现无输入记录"})
+        tail = int(body.tail) if body is not None else 6
+        turns = client.received_turns[-max(1, tail):]
+        return {"count": len(client.received_turns), "turns": turns}
 
     @app.post("/api/system/test-support/clear-scripted-turns")
     async def clear_scripted_turns(body: ClearScriptBody | None = None) -> dict:
