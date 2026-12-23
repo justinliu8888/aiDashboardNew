@@ -102,7 +102,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                 return "manual_save" if method == "POST" else None
             if tail in {"preview", "apply", "discard"}:
                 return f"proposal_{tail}" if method == "POST" else None
-            if "requests" in parts:
+            if "requests" in parts[3:]:
                 return "request_status_read" if method == "GET" else None
         return None
 
@@ -969,7 +969,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                            target_id=(result.get("proposal") or {}).get("targetId"))
                 await flush_deltas()
                 emit("final", {"result": result})
-                trace.finish("completed", summary=f"流式完成 status={result.get('status')}")
+                failure = result.get("failure") or {}
+                if result.get("status") == "FAILED":
+                    trace.finish("failed", error_code=failure.get("code"), error_message=failure.get("reason"))
+                else:
+                    trace.finish("completed", summary=f"流式完成 status={result.get('status')}")
             except asyncio.CancelledError:
                 # R5.8/5.9：取消不回滚已提交内容；撤销未完成执行的资格。
                 trace.finish("cancelled", summary="连接断开，本轮已取消")
@@ -1285,6 +1289,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
 
     # R3：追踪查询
     # ------------------------------------------------------------------
+
+    @app.get("/api/reports/{report_id}/traces/failed")
+    async def list_failed_traces(report_id: str, user: str = Query("tester"),
+                                 limit: int = Query(10, ge=1, le=50)) -> dict:
+        _require_identity(user)
+        workspace.get_report(report_id, user)
+        rows = _store.list_failed_traces(report_id, user, limit)
+        return {"traces": [{"traceId": row["trace_id"], "finishedAt": row["finished_at"]}
+                           for row in rows]}
 
     @app.get("/api/traces/{trace_id}")
     async def get_trace(trace_id: str, user: str = Query("tester"),

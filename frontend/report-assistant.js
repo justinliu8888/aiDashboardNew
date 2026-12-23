@@ -80,6 +80,14 @@ function reportAssistantMarkup(){
    :tag('连接后台中…','');
  return `<div class="chat-head"><div class="agent-name"><span class="agent-mark">${ico(mode==='data'?'database':'sparkles')}</span>报表设计助手 ${modeTag}<button type="button" class="icon" data-assistant-action="mode-refresh" title="重新检查运行模式" aria-label="重新检查运行模式">${ico('refresh-cw')}</button></div><div class="assistant-mode-line"><strong data-assistant-mode="${mode}">${REPORT_ASSISTANT_MODES[mode].name}会话</strong><span>${state.confirmed?'已锁定':processing?'正在生成草案':'等待输入'}</span></div><div class="assistant-target">${ico('crosshair')}<span>当前目标：${esc(context.targetLabel)}</span></div></div><div class="chat-messages" data-mode="${mode}" aria-live="polite">${assistantDetachedNotice(mode)}${assistantMessages(mode).map(m=>`<div class="message ${m.role}"><div class="speaker">${m.role==='user'?'你':REPORT_ASSISTANT_MODES[mode].name+'智能体'}${m.context?`<small>${esc(m.context.targetLabel)} · v${m.context.version}</small>`:''}</div>${esc(m.text)}${m.meta?`<div class="message-meta">${esc(m.meta)}</div>`:''}</div>`).join('')}${pending?`<div class="assistant-proposal ${stale?'stale':''}"><div class="row between"><strong>${mode==='data'?'数据绑定草案':'展示设计草案'}</strong>${tag(stale?'已过期':'待确认',stale?'amber':'green')}</div><p>${esc(pending.summary)}</p><small>目标：${esc(pending.targetLabel)} · 基于 v${pending.baseVersion}</small>${pending.warning?`<p class="assistant-warning">${esc(pending.warning)}</p>`:''}${stale?'<p class="assistant-warning">报表或目标已变化，请重新生成草案。</p>':''}<div class="assistant-proposal-actions"><button type="button" class="btn small" data-assistant-action="review" data-mode="${mode}" ${stale||processing||state.confirmed?'disabled':''}>${ico('eye')}预览草案</button><button type="button" class="icon" data-assistant-action="regenerate" data-mode="${mode}" title="重新生成草案" aria-label="重新生成${REPORT_ASSISTANT_MODES[mode].name}草案" ${processing||state.confirmed?'disabled':''}>${ico('refresh-cw')}</button><button type="button" class="icon" data-assistant-action="discard" data-mode="${mode}" title="放弃草案" aria-label="放弃${REPORT_ASSISTANT_MODES[mode].name}草案" ${processing||state.confirmed?'disabled':''}>${ico('trash-2')}</button></div></div>`:''}${session.lastFailed&&!processing?`<div class="assistant-proposal stale"><div class="row between"><strong>生成失败</strong>${tag('可重试','amber')}</div><p>${esc(session.lastFailed.error||'本轮生成失败，报表未修改。')}</p>${session.lastFailed.reason?`<p class="assistant-warning">${esc(session.lastFailed.reason)}</p>`:''}<div class="assistant-proposal-actions"><button type="button" class="btn small" data-assistant-action="retry" data-mode="${mode}">${ico('refresh-cw')}重试</button></div></div>`:''}${session.handoff?`<div class="assistant-handoff"><span>${esc(session.handoff.reason)}</span><button type="button" class="btn small" data-assistant-action="handoff" data-mode="${mode}">${ico('arrow-right-left')}转到${REPORT_ASSISTANT_MODES[session.handoff.mode].name}</button></div>`:''}</div>${renderAgentDebugPanels(mode,session)}<div class="chat-compose"><div class="quick-prompts">${prompts.map(text=>`<button data-action="prompt" data-prompt="${esc(text)}" ${blocked?'disabled':''}>${esc(text)}</button>`).join('')}</div>${modeBlocked?`<div class="assistant-warning">真实模型缺少配置：${esc((serverModeInfo.missingConfig||[]).join('、')||'REPORT_LLM_API_KEY')} 未设置，已暂停生成；页面设计与已有草案保留。</div>`:''}${bootPending?'<div class="assistant-warning">正在初始化后台连接，请稍候…</div>':''}<form id="chat-form" class="compose-box"><textarea id="chat-input" data-mode="${mode}" aria-label="向报表助手输入需求" placeholder="${modeBlocked?'真实模型缺少配置':state.confirmed?'当前模板已确认':REPORT_ASSISTANT_MODES[mode].prompt}" ${blocked?'disabled':''}>${esc(session.draft)}</textarea><div class="compose-foot"><span>Enter 发送 · Shift+Enter 换行</span><button class="btn small primary" aria-label="发送消息" ${blocked?'disabled':''}>${ico('arrow-up')}</button></div></form></div>`;
 }
+// Live events use camelCase; stored events keep their SQL fields and tool metadata.
+function agentTraceStep(e,elapsedMs){
+ const meta=e.meta||{},code=e.errorCode||e.error_code||meta.errorCode,message=e.errorMessage||e.error_message||meta.errorMessage;
+ const stage=e.renderStage||meta.renderStage,type=e.exceptionType||meta.exceptionType,reason=e.reason||meta.reason;
+ const duration=e.durationMs??e.duration_ms;
+ const parts=[e.summary,code,message,stage&&`渲染阶段：${stage}`,stage&&Number.isFinite(duration)&&`渲染耗时：${duration}ms`,type,reason];
+ return {stage:e.stage,status:e.status||'ok',summary:[...new Set(parts.filter(Boolean))].join(' · '),elapsedMs};
+}
 function renderAgentDebugPanels(mode,session){
  if(mode!=='component')return '';
  const active=session.activeStream;
@@ -133,8 +141,7 @@ function handleStreamEvent(mode,session,envelope,event,ctx){
  assistantSessionChanged(session);
  if(!ctx.traceId)ctx.traceId=envelope.traceId;
  if(event==='stage'){
-  ctx.stages.push({stage:envelope.data.stage,status:envelope.data.status||'ok',
-   summary:envelope.data.summary||'',elapsedMs:envelope.elapsedMs});
+  ctx.stages.push(agentTraceStep(envelope.data,envelope.elapsedMs));
   if(envelope.requestId)ctx.requestId=envelope.requestId;
   updateAgentPanels(session);
  }else if(event==='model_output_delta'){
@@ -548,12 +555,13 @@ document.addEventListener('click',event=>{
   (async()=>{
    const traceId=session.lastTrace&&session.lastTrace.traceId;
    if(!traceId)return;
+   const epoch=sessionEpoch,owns=()=>epoch===sessionEpoch&&session===ensureReportAssistant()[mode]&&!session.activeStream&&session.lastTrace?.traceId===traceId;
    try{
     const data=await fetchTrace(traceId);
-    session.lastTrace={traceId,server:true,stages:data.events.map(e=>({
-     stage:e.stage,status:e.status,summary:e.summary||'',elapsedMs:e.durationMs}))};
+    if(!owns())return;
+    session.lastTrace={traceId,server:true,stages:data.events.map(e=>agentTraceStep(e))};
     save();refreshReportAssistant();
-   }catch(err){toast('载入历史 Trace 失败：'+err.message);}
+   }catch(err){if(owns())toast('载入历史 Trace 失败：'+err.message);}
   })();
  }
  else if(action==='mode-refresh'){

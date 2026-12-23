@@ -13,6 +13,10 @@ const { chromium } = require('playwright');
 
 const TIMEOUT_MS = Number(process.env.TRIAL_RENDER_WORKER_TIMEOUT_MS || 25000);
 
+function markStage(stage) {
+  fs.writeSync(2, `render-stage:${stage}\n`);
+}
+
 function readStdin() {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -38,6 +42,7 @@ function sha256(text) {
 }
 
 async function main() {
+  markStage('input');
   const input = await readStdin();
   const renderInputHash = sha256(canonicalStringify({
     payload: input.payload, targetId: input.targetId,
@@ -51,9 +56,11 @@ async function main() {
   };
   const artifactDir = input.artifactDir;
   fs.mkdirSync(artifactDir, { recursive: true });
+  markStage('launch');
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   let context = null;
   try {
+    markStage('context');
     context = await browser.newContext({
       viewport: input.viewport || { width: 480, height: 270 },
       httpCredentials: process.env.AI_ACCESS_TOKEN ? {
@@ -72,16 +79,21 @@ async function main() {
       // 仅测试注入：拦截 echarts 脚本，验证缺 ECharts 的基础设施错误路径。
       await page.route(/echarts\.min\.js$/, (route) => route.abort());
     }
+    markStage('navigate');
     await page.goto(input.pageUrl, { waitUntil: 'load', timeout: 15000 });
+    markStage('render');
     const rendered = await page.evaluate((payload) => window.TrialRenderPage.render(payload), input.payload);
     if (!rendered || rendered.ok === false && rendered.stage === 'infra' && rendered.reason === 'BAD_PAYLOAD') {
       output({ ...base, status: 'failed', stage: 'infra', reason: (rendered && rendered.reason) || 'RENDER_FAILED' });
       return;
     }
+    markStage('settle');
     await page.evaluate(() => window.TrialRenderPage.settle());
+    markStage('collect');
     const evidence = await page.evaluate((targetId) => window.TrialRenderPage.collect(targetId), input.targetId);
     // 截图：目标元素优先，回退整页
     let screenshotRef = '';
+    markStage('screenshot');
     try {
       const handle = await page.$(`.paper-component[data-component-id="${cssEscape(String(input.targetId || ''))}"]`);
       const shotPath = path.join(artifactDir, 'target.png');
@@ -89,6 +101,7 @@ async function main() {
       else await page.screenshot({ path: shotPath });
       screenshotRef = 'target.png';
     } catch (e) {
+      if (e.name === 'TimeoutError') throw e;
       screenshotRef = '';
       evidence.infraErrors = [...(evidence.infraErrors || []), { kind: 'screenshot-failed', message: String(e.message).slice(0, 160) }];
     }
@@ -129,15 +142,17 @@ function cssEscape(value) {
 
 function output(result) {
   process.stdout.write(JSON.stringify(result));
+  markStage('cleanup');
 }
 
 const guard = setTimeout(() => {
-  console.error('worker 超时自杀');
+  fs.writeSync(2, 'render-error:TimeoutError\n');
   process.exit(3);
 }, TIMEOUT_MS);
 guard.unref();
 
 main().then(() => process.exit(0)).catch((err) => {
-  console.error(String(err && err.stack || err).slice(0, 800));
-  process.exit(1);
+  const type = ['TimeoutError', 'SyntaxError', 'RangeError', 'TypeError'].includes(err?.name) ? err.name : 'Error';
+  fs.writeSync(2, `render-error:${type}\n`);
+  process.exit(type === 'TimeoutError' ? 3 : 1);
 });

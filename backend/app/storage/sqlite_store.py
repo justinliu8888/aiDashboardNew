@@ -245,6 +245,9 @@ CREATE TABLE IF NOT EXISTS trace_runs (
     elapsed_ms        INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_trace_runs_request ON trace_runs(request_id);
+CREATE INDEX IF NOT EXISTS idx_failed_traces_by_report ON trace_runs(
+    report_id, user_id, finished_at DESC, trace_id DESC
+) WHERE status = 'failed';
 
 CREATE TABLE IF NOT EXISTS trace_events (
     trace_id      TEXT NOT NULL REFERENCES trace_runs(trace_id),
@@ -1571,6 +1574,15 @@ class Store:
             "SELECT * FROM trace_runs WHERE trace_id = ?", (trace_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def list_failed_traces(self, report_id: str, user: str, limit: int) -> list[dict]:
+        rows = self._q(
+            "SELECT trace_id, finished_at FROM trace_runs"
+            " WHERE report_id = ? AND user_id = ? AND status = 'failed'"
+            " ORDER BY finished_at DESC, trace_id DESC LIMIT ?",
+            (report_id, user, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def find_trace_run_by_request(self, request_id: str) -> dict | None:
         row = self._q(

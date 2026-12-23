@@ -21,6 +21,7 @@ from app.services import clock
 from app.services.component_contract import normalize_component
 from app.tools.component_tools import make_tool_handlers, tool_declarations
 from app.services.trial_service import TrialService, TrialOutcome
+from app.services.preview_renderer import RenderInfraError, RenderTimeoutError
 from app.services.component_workspace import (
     ApplyRejected,
     ReportForbidden,
@@ -600,6 +601,10 @@ class ComponentDesignAgent:
                     "BUDGET_EXHAUSTED", f"模型调用预算耗尽（{budget} 次）",
                     "本轮处理预算已用完，报表未修改；可重试。")
 
+        except (RenderTimeoutError, RenderInfraError) as exc:
+            self._emit_stage(observer, "render_failed", status="failed", summary=str(exc),
+                             error_code=exc.code, **exc.diagnostic)
+            return await _react_fail(exc.code, str(exc), f"{exc} 报表未修改，输入已保留。")
         except asyncio.CancelledError:
             self.store.interrupt_request(request_id, clock.iso(clock.now()))
             self._emit_stage(observer, "cancelled", status="cancelled",

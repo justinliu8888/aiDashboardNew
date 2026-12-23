@@ -131,7 +131,7 @@ class TraceContext:
 
     #: 白名单元数据：Trace 持久化只保存这些 key（§6.2）。
     META_WHITELIST = {"toolName", "toolCallId", "modelCallIndex", "errorCode", "errorMessage",
-                   "renderStatus", "supplyId", "trialRevision"}
+                   "renderStatus", "supplyId", "trialRevision", "renderStage", "exceptionType", "reason"}
 
     def observe(
         self,

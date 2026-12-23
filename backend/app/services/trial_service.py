@@ -14,6 +14,7 @@ import copy
 import hashlib
 import json
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +28,7 @@ from app.services.component_contract import (
     validate_component_changes,
 )
 from app.services.trial_workspace import TrialWorkspace
+from app.services.preview_renderer import RenderInfraError, RenderTimeoutError, render_failure
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +240,13 @@ class TrialService:
             },
         }
         expected_input_hash = canonical_sha256(render_input)
-        result = await self.renderer.render(render_input, expected_input_hash=expected_input_hash)
+        started = time.monotonic()
+        try:
+            result = await self.renderer.render(render_input, expected_input_hash=expected_input_hash)
+        except Exception as exc:
+            if isinstance(exc, (RenderTimeoutError, RenderInfraError)) and hasattr(exc, 'diagnostic'):
+                raise
+            raise render_failure(exc, started) from exc
         if not isinstance(result, dict):
             return {"status": "FAILED", "stage": "infra",
                     "reason": "RENDERER_BAD_RESPONSE", "rendererVersion": RENDERER_VERSION}

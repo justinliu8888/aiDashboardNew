@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -45,7 +47,7 @@ class StreamServer(SimpleNamespace):
 
 
 @pytest.fixture(scope="module")
-def server():
+def server(request):
     tmp = os.path.join("/tmp", f"stream-test-{int(time.time()*1000)}")
     os.makedirs(tmp, exist_ok=True)
     port = _free_port()
@@ -58,6 +60,26 @@ def server():
         "AGENT_IMPL": "fake",
         "REPORT_LEASE_SECONDS": "120",
     })
+    if getattr(request, 'param', None) == 'renderer_faults':
+        worker = Path(tmp) / 'worker'
+        script = Path(tmp) / 'worker.py'
+        script.write_text('''import json, sys, time
+from pathlib import Path
+job = json.load(sys.stdin)
+mode = Path(__file__).with_name('mode').read_text()
+if mode != 'ok':
+    print('render-stage:navigate', file=sys.stderr, flush=True)
+    print('secret-render-url', file=sys.stderr, flush=True)
+    if mode == 'timeout': time.sleep(20)
+    print('render-error:TypeError', file=sys.stderr, flush=True)
+    sys.exit(1)
+print(json.dumps({'jobId': job['jobId'], 'status': 'ok', 'renderInputHash': job['expectedInputHash']}))
+''')
+        # A shebang cannot reliably reference a virtualenv path containing spaces.
+        worker.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))}\n')
+        worker.chmod(0o700)
+        env.update(REPORT_NODE_BINARY=str(worker), REPORT_RENDER_TIMEOUT_SECONDS='1',
+                   REPORT_RENDER_BASE_URL='http://127.0.0.1', REPORT_RENDER_ARTIFACT_DIR=tmp)
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
          "--port", str(port), "--log-level", "warning"],
@@ -246,6 +268,45 @@ def test_duplicate_message_runs_model_once(server):
     trace = server.api("GET", f"/api/traces/{trace_id}?user=tester").json()
     model_starts = [e for e in trace["events"] if e["stage"] == "model_started"]
     assert len(model_starts) == 1
+
+
+@pytest.mark.parametrize('server', ['renderer_faults'], indirect=True)
+def test_renderer_failure_stream_and_trace(server):
+    report = _make_report(server)
+    mode = Path(server.tmp) / 'mode'
+
+    def send(msg_id):
+        events, _ = _read_sse(server, report, {'message': '显示昨日温度趋势，使用模拟数据',
+                              'targetId': 'comp-a', 'clientMessageId': msg_id})
+        finals = [e['json']['data']['result'] for e in events if e['event'] == 'final']
+        assert len(finals) == 1, [e['event'] for e in events]
+        return events, finals[0]
+
+    mode.write_text('ok')
+    _, initial = send('initial')
+    assert initial['status'] == 'COMPLETED' and initial['proposal']
+    url = f'/api/reports/{report}'
+    for fault, code, error, reason in [('timeout', 'RENDER_TIMEOUT', 'TimeoutError', 'deadline_exceeded'),
+                                        ('error', 'RENDER_INFRA', 'TypeError', 'worker_failed')]:
+        before = server.api('GET', url).json()
+        mode.write_text(fault)
+        events, result = send(fault)
+        assert result['status'] == 'FAILED' and result['retryable'] and result['failure']['code'] == code
+        detail = server.api('GET', '/api/traces/' + result['traceId']).json()
+        assert detail['run']['status'] == 'failed' and detail['run']['error_code'] == code
+        stage, = [e['json']['data'] for e in events if e['event'] == 'stage' and e['json']['data']['stage'] == 'render_failed']
+        saved, = [e for e in detail['events'] if e['stage'] == 'render_failed']
+        assert stage['durationMs'] == saved['duration_ms'] and stage['durationMs'] > 0
+        for key, value in [('renderStage', 'navigate'), ('exceptionType', error), ('reason', reason)]:
+            assert stage[key] == saved['meta'][key] == value
+        assert 'secret-render-url' not in repr((events, detail))
+        after = server.api('GET', url).json()
+        assert (after['version'], after['pendingProposal']) == (before['version'], before['pendingProposal'])
+        record = server.api('GET', url + '/component/requests/by-message/' + fault).json()
+        assert record['status'] == 'FAILED' and record['requestId'] == result['requestId']
+        mode.write_text('ok')
+        _, retry = send('retry-' + fault)
+        assert retry['status'] == 'COMPLETED' and retry['proposal']['proposalRevision'] == before['pendingProposal']['proposalRevision'] + 1
 
 
 def test_stream_failure_preserves_candidate(server):

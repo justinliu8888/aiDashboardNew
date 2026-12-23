@@ -14,6 +14,8 @@ import asyncio
 import ipaddress
 import json
 import logging
+import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -24,10 +26,46 @@ logger = logging.getLogger(__name__)
 
 WORKER_PATH = Path(__file__).resolve().parents[3] / "frontend" / "验证" / "trial-render-worker.cjs"
 RENDERER_VERSION = "trial-render-v1"
+_STAGES = {"input", "launch", "context", "navigate", "render", "settle", "collect", "screenshot", "cleanup"}
+_WORKER_ERRORS = {"Error", "TypeError", "RangeError", "SyntaxError", "TimeoutError"}
+
+
+def _worker_diagnostic(stream):
+    # 只认 worker 的固定标记。第三方库也可能向 stderr 写入 URL 或路径。
+    stream.seek(max(0, stream.seek(0, 2) - 2048))
+    stage, error = "worker", None
+    for line in stream.read(2048).decode("ascii", "replace").splitlines():
+        key, _, value = line.partition(":")
+        if key == "render-stage" and value in _STAGES:
+            stage = value
+        elif key == "render-error" and value in _WORKER_ERRORS:
+            error = value
+    return stage, error
+
+
+class RenderTimeoutError(asyncio.TimeoutError):
+    code = "RENDER_TIMEOUT"
 
 
 class RenderInfraError(RuntimeError):
     """渲染基础设施故障（缺 worker、Node 不可用、页面加载失败等）。"""
+    code = "RENDER_INFRA"
+
+
+def render_failure(exc, started, stage="worker", worker_error=None):
+    """仅从受控标记构造可公开异常，不把第三方异常文本带出渲染边界。"""
+    timeout = isinstance(exc, asyncio.TimeoutError)
+    kind = RenderTimeoutError if timeout else RenderInfraError
+    stage = stage if stage in _STAGES else "worker"
+    label = "超时" if timeout else "失败"
+    failure = kind(f"试做渲染{label}（阶段：{stage}），请稍后重试。")
+    name = worker_error or ("TimeoutError" if timeout else type(exc).__name__)
+    safe_types = _WORKER_ERRORS | {"RenderInfraError", "FileNotFoundError", "PermissionError", "OSError",
+                                  "JSONDecodeError", "RuntimeError", "ValueError", "UnicodeDecodeError"}
+    failure.diagnostic = {"renderStage": stage, "duration_ms": int((time.monotonic() - started) * 1000),
+                          "exceptionType": name if name in safe_types else "Exception",
+                          "reason": "deadline_exceeded" if timeout else "worker_failed"}
+    return failure
 
 
 class PreviewRenderer:
@@ -52,13 +90,32 @@ class PreviewRenderer:
         验证「缺 ECharts → 公共初始化失败按基础设施错误报告」。
         """
         async with self._semaphore:
-            return await asyncio.wait_for(
-                self._render_once(render_input, expected_input_hash, suppress_echarts),
-                timeout=self.timeout_seconds,
-            )
+            with tempfile.TemporaryFile() as diagnostic:
+                started = time.monotonic()
+                reason, error = "ok", None
+                try:
+                    result = await asyncio.wait_for(
+                        self._render_once(render_input, expected_input_hash, suppress_echarts, diagnostic),
+                        timeout=self.timeout_seconds,
+                    )
+                    if result.get("status") == "FAILED":
+                        reason = "config_failed" if result.get("stage") == "config" else "render_failed"
+                    return result
+                except asyncio.CancelledError:
+                    reason, error = "cancelled", "CancelledError"
+                    raise
+                except Exception as exc:
+                    failure = render_failure(exc, started, *_worker_diagnostic(diagnostic))
+                    reason, error = failure.diagnostic['reason'], failure.diagnostic['exceptionType']
+                    raise failure from exc
+                finally:
+                    stage, worker_error = _worker_diagnostic(diagnostic)
+                    logger.log(logging.INFO if reason in {"ok", "cancelled"} else logging.WARNING,
+                               "preview_render stage=%s elapsed_ms=%d exception_type=%s reason=%s",
+                               stage, (time.monotonic() - started) * 1000, worker_error or error or "none", reason)
 
     async def _render_once(self, render_input: dict, expected_input_hash: str,
-                           suppress_echarts: bool = False) -> dict:
+                           suppress_echarts: bool, diagnostic) -> dict:
         if not WORKER_PATH.exists():
             raise RenderInfraError(f"渲染 worker 不存在：{WORKER_PATH}")
         job_id = f"render-{uuid.uuid4().hex[:10]}"
@@ -80,10 +137,10 @@ class PreviewRenderer:
         proc = await asyncio.create_subprocess_exec(
             self.node_binary, str(WORKER_PATH),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=diagnostic,
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
+            stdout, _ = await asyncio.wait_for(
                 proc.communicate(json.dumps(worker_input, ensure_ascii=False).encode("utf-8")),
                 timeout=self.timeout_seconds,
             )
@@ -95,9 +152,10 @@ class PreviewRenderer:
             except Exception:  # noqa: BLE001
                 pass
             raise
+        if proc.returncode == 3:
+            raise asyncio.TimeoutError
         if proc.returncode != 0:
-            detail = (stderr or b"").decode("utf-8", "replace").strip()[:500]
-            raise RenderInfraError(f"渲染 worker 退出码 {proc.returncode}：{detail}")
+            raise RenderInfraError(f"渲染 worker 执行失败（退出码 {proc.returncode}）")
         try:
             result = json.loads(stdout.decode("utf-8"))
         except json.JSONDecodeError as exc:
@@ -142,3 +200,30 @@ def build_renderer(settings: Any):
     if not getattr(settings, "render_base_url", ""):
         return None
     return PreviewRenderer(settings)
+
+
+def test_render_deadline(tmp_path, monkeypatch, caplog):
+    """显式指定本文件运行：真实阻塞子进程，不依赖 Chrome 或网络。"""
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    import pytest
+
+    worker = tmp_path / "slow.py"
+    worker.write_text("import os, sys, time\nfrom pathlib import Path\n"
+                      "Path(__file__).with_suffix('.pid').write_text(str(os.getpid()))\n"
+                      "print('render-stage:navigate', file=sys.stderr, flush=True)\n"
+                      "print('sensitive-url', file=sys.stderr, flush=True)\ntime.sleep(30)\n")
+    monkeypatch.setitem(globals(), "WORKER_PATH", worker)
+    renderer = PreviewRenderer(SimpleNamespace(render_base_url="", node_binary=sys.executable,
+                               render_artifact_dir=tmp_path, render_timeout_seconds=1, render_max_concurrency=1))
+    with pytest.raises(asyncio.TimeoutError, match="试做渲染超时（阶段：navigate）") as caught:
+        asyncio.run(renderer.render({}))
+    assert caught.value.code == "RENDER_TIMEOUT"
+    assert "stage=navigate elapsed_ms=" in caplog.text
+    assert "exception_type=TimeoutError reason=deadline_exceeded" in caplog.text
+    assert "sensitive-url" not in caplog.text
+    assert not renderer._semaphore.locked()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(worker.with_suffix(".pid").read_text()), 0)
