@@ -16,6 +16,8 @@ from app.storage.sqlite_store import Store
 class ExecutionSuperseded(RuntimeError):
     """本轮已被更新的执行取代（或租约失效）：结果不再写入。"""
 
+    code = 'EXECUTION_SUPERSEDED'
+
 
 class ExecutionGuard:
     def __init__(self, store: Store, lease_seconds: int = 120) -> None:

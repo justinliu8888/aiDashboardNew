@@ -82,7 +82,29 @@ def _valid_candidate_component():
 # ===========================================================================
 
 class TestC1:
-    def test_provider_tool_call_stream(self, tmp_path, monkeypatch):
+    def test_first_input_uses_pending_working_copy_and_its_contract(self, tmp_path, monkeypatch):
+        env = _make_env(tmp_path, monkeypatch)
+        candidate = _valid_candidate_component()
+        marker = '本草案独有的槽位说明'
+        candidate['dataSlots'][0]['description'] = marker
+        _script_final(env, json.dumps({'kind': 'candidate', 'componentAfter': candidate}))
+        assert _send(env, '切换柱状图')['proposal']
+        baseline = env['fake'].received_inputs[0]
+        assert baseline['target']['type'] == 'line'
+        _script_tool_call(env, 'read-refs', 'read_current_component', {'sections': ['references']})
+        _script_final(env, '{"kind":"reply","reply":"已核对"}')
+        assert _send(env, '核对当前引用', mid='follow-up')['status'] == 'COMPLETED'
+        first, follow_up = env['fake'].received_turns[-2:]
+        context = json.loads(first[1]['content'])
+        assert context['target']['type'] == 'bar'
+        assert 'targetType=bar' in '\n'.join(context['constraints'])
+        assert 'targetType=line' in '\n'.join(baseline['constraints'])
+        assert follow_up[-1]['tool_call_id'] == 'read-refs'
+        observation = json.loads(follow_up[-1]['content'])
+        assert observation['references'] == candidate['slotReferences']
+        assert sum(m['content'].count(marker) for m in follow_up if m.get('content')) == 1
+
+    def test_provider_tool_call_stream(self, provider_adapter_without_network):
         """真实客户端 + 模拟供应商流：无正文工具回合、分片拼装、同轮多调用、截断。"""
         from app.model_client import ReportDesignModelClient
         from types import SimpleNamespace
@@ -635,18 +657,24 @@ def test_supply_repair_sse(tmp_path, monkeypatch):
     base_counts = _counts(env3)
     proposal_before = ok_result["proposal"]["proposalId"]
     revision_before = ok_result["proposal"]["proposalRevision"]
-    for i in range(5):   # 预算 3：持续非法输入
+    saved_before = env3["store"].get_revision(proposal_before, revision_before)
+    assert saved_before is not None
+    for invalid in (120, False, "120"):  # 不同非法输入，避免先命中重复失败守卫
         fake3.scripted_turns.append({"content": json.dumps(
-            _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": 120}}))})
+            _line_candidate_with_supply({"paramsBySlot": {"temperatureTrend": invalid}}))})
     fail_result = _send_observed(env3, "继续但一直给非法参数", "comp-a", "m-sup-fail", observer=rec3)
     assert fail_result["status"] == "FAILED", f"应明确失败：{fail_result.get('status')}"
     failure = fail_result.get("failure") or {}
     assert failure.get("code") == "SUPPLY_INVALID", f"失败收敛到最后一次拒绝原因：{failure}"
-    assert "未修正" in (failure.get("reason") or ""), "耗尽提示可理解"
+    assert "预算 3 次内未修正" in failure["reason"]
+    assert "[supply.paramsBySlot.temperatureTrend]" in failure["reason"]
+    assert len(fake3.received_turns) == 4  # 一轮成功 + 三次失败
+    assert fail_result.get("proposal") is None
     end_counts = _counts(env3)
     assert end_counts == base_counts, f"耗尽后零额外写入：{base_counts}→{end_counts}"
     kept = env3["store"].get_proposal(proposal_before)
-    assert kept is not None, "旧草案原样保留"
+    assert kept["status"] == "WAITING_CONFIRMATION"
+    assert env3["store"].get_revision(proposal_before, revision_before) == saved_before
     assert env3["store"].get_report("rpt-react")["current_version"] == base_counts[2]
 
 
@@ -674,14 +702,24 @@ def test_candidate_supply_validation_before_default_and_reuse(tmp_path, monkeypa
     fake.scripted_turns.append({"content": json.dumps(
         {"kind": "reply", "reply": "收到 SUPPLY_INVALID 反馈，本轮不修改报表。"})})
     result = _send(env, "再交一版，supply 字段直接写 false", "comp-a", "m-csv-bad")
-    assert result["status"] == "COMPLETED", result.get("failure")
+    # 20261227 断言修正（G3 终答守卫，12-26/27）：读到失败反馈后以 reply
+    # 放弃修正，不再以 COMPLETED 假收尾——终答守卫判 GENERATION_UNFINISHED。
+    # 原意图保持：不产生新草案、失败反馈内容精确、零写入。
+    assert result["status"] != "COMPLETED", result.get("failure")
+    assert (result.get("failure") or {}).get("code") == "GENERATION_UNFINISHED", result.get("failure")
     assert result.get("proposal") is None, "非法输入被拒后不得产生新草案"
-    assert len(fake.received_turns) == 3, f"恰好三次模型调用（合法/非法/放弃）：{len(fake.received_turns)}"
-    feedback = fake.received_turns[2][-1]
-    assert feedback.get("role") == "user", "失败反馈必须送回模型输入"
-    assert "SUPPLY_INVALID" in feedback["content"], feedback["content"][:300]
-    assert "[supply]" in feedback["content"], f"反馈须含 TrialIssue.path：{feedback['content'][:300]}"
-    assert "必须是对象" in feedback["content"], feedback["content"][:300]
+    def supply_feedback(messages):
+        feedback, = [m["content"] for m in messages if m.get("role") == "user"
+                     and m["content"].startswith("试做未通过（SUPPLY_INVALID）：\n")]
+        observation = json.loads(feedback.split("\n", 1)[1])
+        assert observation["ok"] is False and observation["code"] == "SUPPLY_INVALID", observation
+        issue, = observation["issues"]
+        assert issue["stage"] == "supply"
+        return issue
+
+    issue = supply_feedback(fake.received_turns[2])
+    assert issue["path"] == "supply"
+    assert "必须是对象" in issue["message"] and "实际 bool" in issue["message"]
     # 拒绝零写入：草案/供数/版本与首轮后完全一致（未复用 lastValid 冒充通过）
     assert _counts(env) == base, f"非法拒绝不得新增草案/供数/版本：{base} → {_counts(env)}"
 
@@ -698,12 +736,13 @@ def test_candidate_supply_validation_before_default_and_reuse(tmp_path, monkeypa
     fake2.scripted_turns.append({"content": json.dumps(
         {"kind": "reply", "reply": "收到错误反馈，放弃。"})})
     r2 = _send(env2, "同组件再交，参数写成整数", "comp-a", "m-csv2-bad")
-    assert r2["status"] == "COMPLETED" and r2.get("proposal") is None
-    fb2 = fake2.received_turns[2][-1]["content"]
-    assert "SUPPLY_INVALID" in fb2, fb2[:300]
-    assert "supply.paramsBySlot.temperatureTrend" in fb2, f"反馈须含完整槽位路径：{fb2[:300]}"
-    assert "实际 int" in fb2 and "必须是对象" in fb2, f"反馈须含实际类型与期望结构：{fb2[:300]}"
-    assert '"base":120' in fb2 or "base" in fb2, f"反馈须含可用修正示例：{fb2[:300]}"
+    # 20261227 断言修正：同上——放弃修正的 reply 按终答守卫判未完成。
+    assert r2["status"] != "COMPLETED" and r2.get("proposal") is None
+    assert r2["failure"]["code"] == "GENERATION_UNFINISHED"
+    issue2 = supply_feedback(fake2.received_turns[2])
+    assert issue2["path"] == "supply.paramsBySlot.temperatureTrend"
+    assert "实际 int" in issue2["message"] and "必须是对象" in issue2["message"]
+    assert '"base":120' in issue2["message"]
     assert _counts(env2) == base2, "逐槽标量拒绝同样零写入"
 
 

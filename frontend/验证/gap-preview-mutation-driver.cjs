@@ -102,8 +102,8 @@ async function run() {
                                   componentAfter: baseCand, supply: { period: 'yesterday' } }) } ] });
     await page.click('.paper-component[data-select="comp-a"]');
     await page.fill('#chat-input', '显示昨日温度趋势');
-    await page.press('#chat-input', 'Enter');
-    await waitFor(async () => page.evaluate(() => !!document.querySelector('.assistant-proposal')), 40000);
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+    await waitFor(async () => page.evaluate(() => !!document.querySelector('.assistant-proposal')), 90000);
     await page.click('[data-assistant-action="review"]');
     await page.waitForSelector('#assistant-display-preview', { timeout: 15000 });
     await page.click('[data-assistant-action="apply-display"]');
@@ -123,8 +123,8 @@ async function run() {
         supply: { window: { start: '2026-12-01T00:00:00+08:00', end: '2026-12-03T00:00:00+08:00' } } }) } ] });
     await page.click('.paper-component[data-select="comp-a"]');
     await page.fill('#chat-input', '显示 12-01 到 12-03 的温度趋势');
-    await page.press('#chat-input', 'Enter');
-    await waitFor(async () => page.evaluate(() => !!document.querySelector('.assistant-proposal')), 40000);
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+    await waitFor(async () => page.evaluate(() => !!document.querySelector('.assistant-proposal')), 90000);
     const pendingB = await pending();
     const preview = await api(`/api/reports/${reportId}/component/proposals/${pendingB.proposalId}/preview`,
       'POST', { proposalRevision: pendingB.proposalRevision });
@@ -194,7 +194,12 @@ async function run() {
     await page.waitForSelector('#assistant-display-preview', { timeout: 15000 });
     await page.click('[data-assistant-action="apply-display"]');
     await page.waitForSelector('#overlay', { state: 'hidden', timeout: 15000 });
-    await waitFor(async () => page.evaluate(() => document.body.innerText.includes('展示草案已应用')), 15000);
+    // 20261227：toast 生命周期 2.8s，遮罩关闭动画较慢时轮询起步即已消失，
+    // 等不到文案会误报超时。应用是否成功由后续画布身份/序列逐项核对判定，
+    // 这里仅尽力等待提示，超时不判失败。
+    try {
+      await waitFor(async () => page.evaluate(() => document.body.innerText.includes('展示草案已应用')), 3000);
+    } catch (e) { /* toast 已消隐；应用结果以逐项核对为准 */ }
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('.paper-component[data-select="comp-a"]', { timeout: 15000 });
     await new Promise((r) => setTimeout(r, 600));

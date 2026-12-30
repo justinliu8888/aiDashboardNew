@@ -21,3 +21,8 @@ backend/data/
 
 # 验收运行产物：截图与证据文件，仅留本地（不入库）
 验收证据/
+
+# 门禁/聚焦运行的本地产物（sqlite/log/截图，不入库）
+backend/$WORK/
+backend/.thread-focus-out/
+backend/seq*.json

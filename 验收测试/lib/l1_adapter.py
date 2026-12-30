@@ -92,6 +92,54 @@ for _kid, _files in {
 K_MAPPING_SOURCE["L1.K29"] = (f"{K_MAPPING_SOURCE["L1.K29"][0]} + 20261222 部署鉴权",
                               sorted(set(K_MAPPING_SOURCE["L1.K29"][1]) | {"test_deployment.py"}))
 
+# 20261227 登记：12-24~12-27 展示生成系列测试文件按内容归入对应 K 契约
+# （K 为能力契约号；登记规则=文件所测能力归 K，多文件可共用一个 K）。
+_K_DISPLAY_FILES = {
+    "test_generation_preflight.py": ["L1.K15", "L1.K16"],
+    "test_display_generation_repair.py": ["L1.K02", "L1.K13", "L1.K15"],
+    "test_capability_clarification.py": ["L1.K17"],
+    "test_clarification_table_border.py": ["L1.K17"],
+    "test_display_review.py": ["L1.K17"],
+    "test_layout_clarification_replay.py": ["L1.K17", "L1.K27"],
+    "test_generation_retry_contract.py": ["L1.K15"],
+    "test_component_generation_followup.py": ["L1.K15"],
+    "test_display_lifecycle.py": ["L1.K18"],
+    "test_display_projection_g3.py": ["L1.K13"],
+    "test_display_projection.py": ["L1.K13"],
+    "test_ring_facts.py": ["L1.K13"],
+    "test_component222_sample_integrity.py": ["L1.K17", "L1.K11"],
+    "test_example_evidence_and_outcome.py": ["L1.K11"],
+    "test_source_provenance_contract.py": ["L1.K11"],
+    "test_display_data_plan.py": ["L1.K12"],
+    "test_generation_cost_and_evidence.py": ["L1.K29"],
+    "test_report_failed_traces.py": ["L1.K29"],
+    "test_component222_audit_contract.py": ["L1.K13", "L1.K18", "L1.K26"],
+    "test_replay_component_protocol.py": ["L1.K16", "L1.K26", "L1.K27"],
+    "test_component222_ring_closure.py": ["L1.K05", "L1.K11", "L1.K12", "L1.K13", "L1.K14", "L1.K15", "L1.K16", "L1.K27"],
+    "test_component222_browser_probe.py": ["L1.K13", "L1.K14"],
+    "test_real_run_gate.py": ["L1.K16", "L1.K26", "L1.K30"],
+    "test_review_convergence.py": ["L1.K15", "L1.K17"],
+    "test_structured_requirement_trace.py": ["L1.K15", "L1.K27"],
+    "test_display_metric_contract.py": ["L1.K13", "L1.K15"],
+    "test_omission_quote_patch.py": ["L1.K15", "L1.K17"],
+    "test_agent_tool_receipts.py": ["L1.K15", "L1.K17"],
+    "test_trial_table_pie_repair.py": ["L1.K13", "L1.K14", "L1.K15"],
+    "test_natural_display_measurements.py": ["L1.K13", "L1.K15"],
+    "test_compact_program_review.py": ["L1.K15", "L1.K17"],
+    "test_review_render_evidence.py": ["L1.K13", "L1.K14"],
+    "test_generation_terminal.py": ["L1.K16", "L1.K27"],
+    "test_generation_replay_matrix.py": ["L1.K13", "L1.K15", "L1.K17", "L1.K27"],
+    "test_review_audit.py": ["L1.K26", "L1.K30"],
+    "test_l1_trial_thread_atoms.py": ["L1.K02"],
+    "test_table_cell_parts.py": ["L1.K13"],
+}
+for _fname, _kids in _K_DISPLAY_FILES.items():
+    for _kid in _kids:
+        _title, _srcs = K_MAPPING_SOURCE[_kid]
+        if _fname not in _srcs:
+            K_MAPPING_SOURCE[_kid] = (_title, sorted(set(_srcs) | {_fname}))
+
+
 
 def run_pytest(audit_dir: Path, node_ids: list[str] | None = None, full: bool = False,
                junit_name: str = "l1") -> dict:
@@ -232,6 +280,37 @@ def name_of(node_or_path: str) -> str:
     return node_or_path.partition("::")[2] or node_or_path
 
 
+def _qualify_class_nodes(node_ids: list[str]) -> list[str]:
+    """把「裸函数名」node id 解析为类限定形式（TestXxx::test_x）。
+
+    20261223：R01 等映射使用裸函数名，但这些函数在测试文件内包在类里——
+    pytest 直呼裸函数 id 会 not found（收集 0）。按文件预收集一次，用函数名
+    尾部匹配替换为真实收集 id（含参数化实例）；找不到则原样保留。
+    """
+    import collections as _collections
+    by_file = _collections.defaultdict(list)
+    resolved: list[str] = []
+    need = {}
+    for nid in node_ids:
+        file_part, _, name_part = nid.partition("::")
+        func = name_part.split("::")[-1]
+        need[nid] = (file_part, func)
+        by_file[file_part].append(nid)
+    cache: dict[str, list[str]] = {}
+    for file_part in by_file:
+        proc = subprocess.run(
+            [str(PY), "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", file_part],
+            cwd=str(BACKEND_DIR), capture_output=True, text=True, timeout=300)
+        cache[file_part] = [l.strip() for l in (proc.stdout or "").splitlines()
+                            if l.strip().startswith(file_part) and "::" in l]
+    for nid in node_ids:
+        file_part, func = need[nid]
+        hit = next((c for c in cache.get(file_part, [])
+                    if c.split("::")[-1] == func or c.split("::")[-1].startswith(func + "[")), None)
+        resolved.append(hit if hit else nid)
+    return resolved
+
+
 def run_pytest_subset(audit_dir: Path, node_ids: list[str], junit_name: str = "l1-cap") -> dict:
     """按显式节点执行并解析实际结果（不存在节点=收集失败→非零）。"""
     env_file = audit_dir / "no.env"
@@ -240,6 +319,7 @@ def run_pytest_subset(audit_dir: Path, node_ids: list[str], junit_name: str = "l
     env["REPORT_ENV_FILE"] = str(env_file)
     env["REPORT_SESSION_DB_PATH"] = str(audit_dir / "l1-cap.sqlite3")
     junit = audit_dir / f"{junit_name}.xml"
+    node_ids = _qualify_class_nodes(node_ids)   # 20261223：类包裹方法补类限定
     cmd = [str(PY), "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
            "--junitxml=" + str(junit)] + node_ids
     t0 = time.time()

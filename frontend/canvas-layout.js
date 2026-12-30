@@ -10,6 +10,9 @@ function canvasCells(g,positions={}){
 function selectReportComponent(id){
  if(!getDesignComponent(id)||selected===id)return;
  rememberAssistantUI();cancelComponentResize();selected=id;ensureReportAssistant().selectedId=id;save();
+ // G4-T3（20261223）：切组件即切聊天线程——先存旧线程 UI/输入，再绑新线程并
+ // 异步拉取该目标的历史（GET 带 targetId；只读，不创建不写入）。
+ if(typeof switchComponentThread==='function')switchComponentThread(id);
  // Keep the canvas and its focused nodes intact when changing selection.
  document.querySelectorAll('.paper-component[data-select],.report-heading-component[data-select]').forEach(node=>{
   const active=node.dataset.select===id;node.classList.toggle('selected',active);

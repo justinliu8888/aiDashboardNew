@@ -13,6 +13,7 @@ import json
 import pytest
 
 from app.services.trial_service import TrialService
+from app.services.trial_service import REQUIREMENTS_OMITTED
 from tests.test_component_capability_gaps import AlwaysOkRenderer
 
 TARGET = "comp-chart"
@@ -110,12 +111,13 @@ BASELINES = {
 }
 
 
-def run_trial(env, baseline: dict, candidate: dict) -> "TrialService.TrialOutcome":
+def run_trial(env, baseline: dict, candidate: dict, requirements=None) -> "TrialService.TrialOutcome":
     svc = TrialService(env.store, report_id=env.report_id, session_id="s-l1-chart",
                        request_id=f"req-l1-chart-{TARGET}", target_id=TARGET,
                        base_version=1, user="tester", baseline_template={"title": "L1图表", "sections": [baseline]},
                        renderer=AlwaysOkRenderer())
-    return asyncio.run(svc.execute(candidate))
+    return asyncio.run(svc.execute(candidate, requirements=requirements if requirements is not None
+                                   else REQUIREMENTS_OMITTED))
 
 
 def deep_set(obj: dict, path: list, value):
@@ -189,7 +191,17 @@ def test_chart_atomic(env, cap, branch, base_kind, path, value, extra):
     else:
         deep_set(candidate, path, value)
 
-    outcome = run_trial(env, baseline, candidate)
+    # G1.2（12-24 起）：交互配置（tooltip）新增/变更属复杂候选，需随候选
+    # 提交 requirements 清单；纯样式/几何原子项仍走短路径。
+    requirements = None
+    if cap == "CAP.C16":
+        requirements = [{"id": "req-tooltip",
+                         "source": {"quote": "悬停显示数据"},
+                         "target": {"path": "$"},
+                         "expect": {"type": "interaction",
+                                    "value": {"tooltip": value}},
+                         "evidence": "none"}]
+    outcome = run_trial(env, baseline, candidate, requirements=requirements)
     assert outcome.ok, f"{cap}/{branch} 试做失败：{[(i.stage, i.path, i.message) for i in outcome.issues]}"
     assert outcome.render.get("status") == "ok"
     after = outcome.component_after

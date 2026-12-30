@@ -11,18 +11,22 @@ function withComponentTextConfig(component){
  return component;
 }
 function normalizeReportComponent(component,depth=1,budget={count:0}){return withComponentCustomConfig(withComponentBackground(withComponentImageConfig(withComponentDataConfig(withComponentTextConfig(withComponentChartOptions(component))))),depth,budget);}
+// Keep this JSON literal readable by the server's table preflight.
+const TEXT_STYLE_CONTRACT = {
+ "fontSize":{"range":[8,72]},"lineHeight":{"range":[1,3]},"padding":{"range":[0,48]},
+ "textAlign":{"enum":["left","center","right","justify"]},"fontStyle":{"enum":["normal","italic"]},
+ "fontWeight":{"enum":["normal","bold",100,200,300,400,500,600,700,800,900]},
+ "color":{"pattern":"^(?:transparent|#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8}))(?![\\s\\S])"},
+ "backgroundColor":{"sameAs":"color"}
+};
 function validateTextStyle(style,path){
  if(style===undefined)return '';
  if(!style||typeof style!=='object'||Array.isArray(style))return path+' 必须是样式对象';
  for(const [key,value] of Object.entries(style)){
-  let valid=false;
-  if(key==='fontSize')valid=Number.isFinite(value)&&value>=8&&value<=72;
-  if(key==='lineHeight')valid=Number.isFinite(value)&&value>=1&&value<=3;
-  if(key==='padding')valid=Number.isFinite(value)&&value>=0&&value<=48;
-  if(key==='textAlign')valid=['left','center','right','justify'].includes(value);
-  if(key==='fontStyle')valid=['normal','italic'].includes(value);
-  if(key==='fontWeight')valid=['normal','bold',100,200,300,400,500,600,700,800,900].includes(value);
-  if(key==='color'||key==='backgroundColor')valid=typeof value==='string'&&(value==='transparent'||/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value));
+  const spec=Object.hasOwn(TEXT_STYLE_CONTRACT,key)?TEXT_STYLE_CONTRACT[key]:null;
+  const rule=spec?.sameAs?TEXT_STYLE_CONTRACT[spec.sameAs]:spec;
+  const valid=rule&&(rule.range?Number.isFinite(value)&&value>=rule.range[0]&&value<=rule.range[1]:
+   rule.enum?rule.enum.includes(value):typeof value==='string'&&new RegExp(rule.pattern).test(value));
   if(!valid)return path+'.'+key+' 是不支持的样式字段或值';
  }
  return '';

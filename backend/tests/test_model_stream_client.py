@@ -56,7 +56,7 @@ def _client_with(chunks, **kwargs) -> tuple[ReportDesignModelClient, _StubComple
     return client, completions
 
 
-def test_provider_chunks_emit_content():
+def test_provider_chunks_emit_content(provider_adapter_without_network):
     """正文增量逐条经过 on_delta；用量帧跳过；正文拼接为返回值。"""
     chunks = [
         _chunk(reasoning="思考", chunk_id="resp-1"),
@@ -85,14 +85,14 @@ def test_provider_chunks_emit_content():
     assert not hasattr(client, "_output_listener")
 
 
-def test_provider_non_stop_finish_reason_fails():
+def test_provider_non_stop_finish_reason_fails(provider_adapter_without_network):
     chunks = [_chunk(content="部分"), _chunk(finish_reason="length")]
     client, _ = _client_with(chunks)
     with pytest.raises(RuntimeError, match="截断"):
         asyncio.run(client([{"role": "user", "content": "hi"}]))
 
 
-def test_provider_timeout_and_missing_content():
+def test_provider_timeout_and_missing_content(provider_adapter_without_network):
     chunks = [_chunk(content="迟到"), _chunk(finish_reason="stop")]
     client, completions = _client_with(chunks, delay=0.5)
     client._timeout = 0.05  # noqa: SLF001
@@ -108,10 +108,9 @@ def test_provider_timeout_and_missing_content():
     assert completions.close_called is False
 
 
-def test_provider_missing_key_is_explicit():
+def test_provider_missing_key_is_explicit(provider_adapter_without_network):
     client = ReportDesignModelClient()
-    if client.available:
-        pytest.skip("本机配置了 REPORT_LLM_API_KEY，跳过缺Key分支")
+    assert not client.available
     with pytest.raises(RuntimeError, match="REPORT_LLM_API_KEY"):
         asyncio.run(client([{"role": "user", "content": "hi"}]))
 

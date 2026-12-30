@@ -17,6 +17,24 @@ from app.services import clock
 from app.services.report_agent import TEST_HOOKS, build_agent
 from app.storage.sqlite_store import Store
 
+
+@pytest.fixture
+def provider_adapter_without_network(monkeypatch, tmp_path):
+    from app import model_client
+    from app.config import Settings
+
+    def reject_sdk(*args, **kwargs):
+        pytest.fail("Provider adapter tests must not construct the SDK")
+
+    monkeypatch.setattr("openai.AsyncOpenAI", reject_sdk)
+    monkeypatch.setenv("REPORT_ENV_FILE", str(tmp_path / "no.env"))
+    monkeypatch.delenv("REPORT_LLM_API_KEY", raising=False)
+    settings = Settings()
+    assert not settings.llm_api_key
+    monkeypatch.setattr(model_client, "get_settings", lambda: settings)
+    # Exercise the adapter parser with injected streams, not the production transport.
+    monkeypatch.setattr(model_client, "real_model_forbidden", lambda: False)
+
 #: 固定测试时钟：2026-12-09 10:00（东八区）。
 FIXED_NOW = datetime(2026, 12, 9, 10, 0, 0, tzinfo=timezone(timedelta(hours=8)))
 

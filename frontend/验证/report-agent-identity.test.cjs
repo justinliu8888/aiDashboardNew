@@ -365,7 +365,13 @@ test('R01 fresh_import: 导入后直接发送使用真实服务端 ID 并绑定�
   assert.equal(page.version, 1, '页面采用服务端 v1');
   assert.equal(page.map['POL-001'], 'rpt-identity-test');
   assert.equal(countRequests(h.net, 'POST', /\/api\/reports\/import$/), 1);
-  const session = evalIn(h, `ensureReportAssistant().component`);
+  // 20261227 断言位置修正：草案自 G4-T3 起按选中组件线程存取
+  // （threadsByTarget），session 级字段仅作旧缓存回退。
+  const session = evalIn(h, `(() => {
+    const a = ensureReportAssistant();
+    const thread = (a.threadsByTarget||{})[selected];
+    return { pending: (thread && thread.pending) || a.component.pending };
+  })()`);
   assert.ok(session.pending, '当前有效 session 收到草案');
   assert.equal(session.pending.baseVersion, 1, '草案基线为服务端 v1');
   const backup = evalIn(h, `state.designs['POL-001']`);
@@ -427,6 +433,7 @@ test('R03 session_target: 准备期间 session 更换且切选 B → 目标仍�
   assert.equal(after.selected, 'comp-b', '页面选区保留最新有效 B');
   assert.equal(after.selId, 'comp-b', 'assistant.selectedId 保留 B');
   const session = evalIn(h, `ensureReportAssistant().component`);
+  // 20261227：同上——读按组件线程存取的草案。
   assert.ok(session.pending, '结果写入当前有效 session');
   assert.equal(session.pending.targetId, 'comp-a');
 });
@@ -536,7 +543,12 @@ test('R06 duplicate_submit: 并发两次发送只产生一次导入与一次聊�
 
   assert.equal(countRequests(h.net, 'POST', /\/api\/reports\/import$/), 1, '准备复用：导入恰好一次');
   assert.equal(stream.count, 1, '一次有效聊天');
-  const session = evalIn(h, `({pending: !!ensureReportAssistant().component.pending, userMsgs: state.messages.filter(m=>m.role==='user').length})`);
+  const session = evalIn(h, `(() => {
+    const a = ensureReportAssistant();
+    const thread = (a.threadsByTarget||{})[selected];
+    return { pending: !!((thread && thread.pending) || a.component.pending),
+            userMsgs: state.messages.filter(m=>m.role==='user').length };
+  })()`);
   assert.ok(session.pending);
   assert.equal(session.userMsgs, 1, '用户消息只追加一次');
 });

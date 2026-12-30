@@ -42,11 +42,17 @@ def _env_float(key: str, default: float) -> float:
         return default
 
 
+def real_model_forbidden() -> bool:
+    return os.getenv("REPORT_FORBID_REAL_MODEL", "").strip() == "1"
+
+
 def _load_dotenv_file() -> Path | None:
     """读取新版工程自己的 backend/.env（override=False：环境变量优先）。
 
     测试可用 REPORT_ENV_FILE 指向临时文件；默认读 backend/.env，不存在即跳过。
     """
+    if real_model_forbidden():
+        return None
     env_file = Path(_env("REPORT_ENV_FILE", str(_BACKEND_DIR / ".env"))).expanduser()
     if not env_file.is_file():
         return None
@@ -86,7 +92,7 @@ class Settings:
         self.agent_impl = impl
         self.design_model = _env("REPORT_DESIGN_MODEL", DEFAULT_MODEL)
         self.llm_base_url = _env("REPORT_LLM_BASE_URL", DEFAULT_BASE_URL)
-        self.llm_api_key = _env("REPORT_LLM_API_KEY")
+        self.llm_api_key = "" if real_model_forbidden() else _env("REPORT_LLM_API_KEY")
         #: API Key 的来源（env/dotenv/none），供模式展示；永不输出值本身。
         raw_env_key = os.getenv("REPORT_LLM_API_KEY", "").strip()
         if self.llm_api_key:
@@ -94,10 +100,18 @@ class Settings:
         else:
             self.api_key_source = "none"
         self.llm_temperature = _env_float("REPORT_LLM_TEMPERATURE", 0.2)
+        # A（20261225）：展示链路推理档位——空=缺省（完全省略参数）；
+        # glm-5.3 系支持 low/high/max；未知型号不传；显式非法值可读报错。
+        raw_effort = _env("REPORT_DESIGN_REASONING_EFFORT", "").strip().lower()
+        if raw_effort and raw_effort not in ("low", "high", "max"):
+            raise InvalidConfigError(
+                f"REPORT_DESIGN_REASONING_EFFORT 非法值 {raw_effort!r}"
+                "（支持 low/high/max；留空=使用供应商缺省）")
+        self.design_reasoning_effort = raw_effort or None
         self.llm_design_timeout = _env_int("REPORT_LLM_DESIGN_TIMEOUT", 600)
         # 05：执行资格租约与全轮截止时间由服务配置集中维护。
         self.lease_seconds = _env_int("REPORT_LEASE_SECONDS", 120)
-        self.round_deadline_seconds = _env_int("REPORT_ROUND_DEADLINE_SECONDS", 300)
+        self.round_deadline_seconds = _env_int("REPORT_ROUND_DEADLINE_SECONDS", 600)
         self.round_model_budget = _env_int("REPORT_ROUND_MODEL_BUDGET", 12)
         # 供数固定生成器版本：变化会换种子，首版冻结。
         self.simulated_generator_version = _env("REPORT_SIM_GENERATOR_VERSION", "sim-v1")

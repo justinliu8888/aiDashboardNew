@@ -2550,12 +2550,16 @@
    "branches": {
     "all-positions": "tests/test_l1_slot_binding_operations.py::test_s08_references_all_positions",
     "nested": "tests/test_component_capability_gaps.py::test_materialization_nested_child_slot",
-    "contract": "tests/test_report_architecture_closure.py::test_binding_contract"
+    "contract": "tests/test_report_architecture_closure.py::test_binding_contract",
+    "ref-issue-actual": "tests/test_l1_trial_thread_atoms.py::test_ref_issue_identifies_actual_position",
+    "ref-suggest-bindable": "tests/test_l1_trial_thread_atoms.py::test_ref_suggestions_match_slot_role"
    },
    "requirements": {
     "all-positions": "全位置引用",
     "nested": "内层引用",
-    "contract": "错误引用拒"
+    "contract": "错误引用拒",
+    "ref-issue-actual": "20261223：错路径与错位置名分别拒绝，actual 提交值不同且可区分（slotReferences[i]+slotId）",
+    "ref-suggest-bindable": "20261223：推荐集合按数据角色过滤（行集槽排除文本位置）且逐项经生产校验器可绑定；非法候选仍拒绝不自动修写"
    },
    "layer2Only": {},
    "blocker": ""
@@ -3386,12 +3390,16 @@
    "branches": {
     "clarify-target": "tests/test_component_design_acceptance.py::test_clarification_follows_original_target",
     "authoritative": "tests/test_eval_review_regressions.py::test_current_question_authoritative_view",
-    "resume": "tests/test_react_workflow.py::test_clarification_resumes_original_task"
+    "resume": "tests/test_react_workflow.py::test_clarification_resumes_original_task",
+    "thread-get-selected-only": "tests/test_l1_trial_thread_atoms.py::test_thread_get_returns_only_selected_history",
+    "thread-memory-filter-before-window": "tests/test_l1_trial_thread_atoms.py::test_thread_memory_filters_before_recent_limit"
    },
    "requirements": {
     "clarify-target": "澄清归属",
     "authoritative": "权威恢复",
-    "resume": "原任务续接"
+    "resume": "原任务续接",
+    "thread-get-selected-only": "20261223 G4：同报表同名不同 ID 组件 A/B 均有消息；按目标线程读回只含本目标完整消息（有序、不含对方），读取前后消息行数与正式版本不变",
+    "thread-memory-filter-before-window": "20261223 G4：A 有独特条件/消息/快照，B 随后产生超过六条消息与更新快照；切回 A 时 fake 模型实际接收的 Memory 中 A 标记存在、B 标记不存在（先按组件过滤再截取最近六条），不只断言请求目标"
    },
    "layer2Only": {
     "ui-question": "页面问题恢复=第二层（P04 fake 分支已覆盖三分支）"

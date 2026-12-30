@@ -680,7 +680,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
     # 展示设计会话
     # ------------------------------------------------------------------
 
-    def _session_view(report_id: str, user: str, create: bool = False) -> dict:
+    def _session_view(report_id: str, user: str, create: bool = False,
+                      target_id: str | None = None) -> dict:
         state = workspace.read_current(report_id, user)
         if create:
             session_id = _store.get_or_create_session(
@@ -690,13 +691,27 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             existing = _store.get_session(report_id, "component", user=user)
             session_id = str(existing["session_id"]) if existing else None
         if session_id is None:
+            if target_id is not None:
+                # G4-T2：合法目标没聊过也返回 200 空线程（不为其创建会话）。
+                return {
+                    "sessionId": None, "targetId": target_id,
+                    "reportVersion": int(state["version"]),
+                    "messages": [], "pendingProposal": None, "activeRequest": None,
+                }
             return {
                 "sessionId": None,
                 "reportVersion": int(state["version"]),
                 "messages": [], "pendingProposal": None, "activeRequest": None,
             }
-        messages = _store.list_messages(session_id)
-        proposal = _store.current_proposal(session_id, "component")
+        # G4-T2：带 targetId 时按组件线程读（消息/草案/问题/Trace 同一归属）；
+        # 省略保持旧响应语义（报表详情现有调用不受影响）。
+        scoped = target_id is not None
+        if scoped:
+            messages = _store.list_messages_for_target(session_id, target_id)
+            proposal = _store.proposal_waiting_for_target(session_id, "component", target_id)
+        else:
+            messages = _store.list_messages(session_id)
+            proposal = _store.current_proposal(session_id, "component")
         pending = None
         if proposal is not None:
             pending = {
@@ -724,7 +739,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         # 最近一次未终结请求（R5 断流恢复：页面按请求身份读回状态）。
         # P04（20261215复审）：WAITING_CLARIFICATION 时附当前问题权威信息，
         # 供全新context/丢本地缓存/服务端已问final丢失时按权威恢复（不另建问题存储）。
-        active = _store.active_request_for_session(session_id)
+        active = (_store.active_request_for_target(session_id, target_id)
+                  if scoped else _store.active_request_for_session(session_id))
         last_request = None
         if active is not None:
             last_request = {"requestId": active["request_id"], "status": active["status"],
@@ -737,7 +753,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                     "text": active.get("question_text"),
                     "conditions": active.get("conditions") or {},
                 }
-        return {
+        out = {
             "sessionId": session_id,
             "reportVersion": int(state["version"]),
             "messages": [
@@ -752,9 +768,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
             "pendingProposal": pending,
             "activeRequest": last_request,
         }
+        if scoped:
+            out["targetId"] = target_id
+        return out
 
     @app.get("/api/reports/{report_id}/component/session")
-    async def get_session(report_id: str, user: str = Query("tester")) -> dict:
+    async def get_session(report_id: str, user: str = Query("tester"),
+                          targetId: str = Query(None)) -> dict:
         _require_identity(user)
 
         try:
@@ -765,7 +785,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         except ReportForbidden:
             raise HTTPException(status_code=403, detail={
                 "code": "REPORT_FORBIDDEN", "message": f"无权访问报表：{report_id}"})
-        return _session_view(report_id, user)
+        if targetId is not None:
+            # G4-T2：目标必须在当前已保存组件集合中；未知目标明确 404。
+            state = workspace.read_current(report_id, user)
+            if not any(c.get("id") == targetId
+                       for c in ((state.get("template") or {}).get("sections") or [])):
+                raise HTTPException(status_code=404, detail={
+                    "code": "TARGET_NOT_FOUND", "message": f"目标组件不存在：{targetId}"})
+        return _session_view(report_id, user, target_id=targetId)
 
     class _AgentObserver:
         """把业务阶段同时写入 Trace（含 SSE 推送）并绑定业务身份。"""
@@ -833,7 +860,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
         }
         result = record.get("result")
         if isinstance(result, dict):
-            payload["result"] = result
+            payload["result"] = {key: value for key, value in result.items()
+                                 if key != "requirementCheckpoint"}
         question_id = record.get("question_id")
         if record.get("status") == "WAITING_CLARIFICATION" and question_id:
             payload["question"] = {"questionId": question_id,
@@ -1684,6 +1712,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None,
                     for i, tc in enumerate(turn["toolCalls"])]})
             elif "content" in turn:
                 client.scripted_turns.append({"content": str(turn["content"])})
+            elif "repairFromFeedback" in turn:
+                # 条件修复脚本（20261223 G2）：透传给替身模型——读到反馈才按建议修正
+                client.scripted_turns.append({"repairFromFeedback": turn["repairFromFeedback"]})
             elif "whenInputContains" in turn:
                 # 条件脚本（20261222 定向补修）：透传给替身模型——读到指定文本才给 then 回合
                 client.scripted_turns.append({

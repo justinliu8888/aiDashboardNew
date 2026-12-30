@@ -173,8 +173,13 @@ function applyBindingView(component,view,input,rows,mappingOverride){
  if(view.slot.startsWith('metric:')){const item=c.metrics?.items.find(i=>i.id===view.slot.slice(7));if(item){item.value=bindingReduce(rows,m.value,m.reducer);item.unit=m.unit||bindingValueUnit(m.value,input,rows,m.reducer);}}
  else if(view.slot.startsWith('text:')){const block=c.text?.blocks.find(b=>b.id===view.slot.slice(5));if(block)block.content=m.template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(_,key)=>String(bindingReduce(rows,key.trim(),m.reducer)??'--'));}
  else if(view.slot==='table'){
-  const selected=c.table.columns.filter(col=>m.columns.includes(col.key)),columns=selected.length?selected.map(col=>col.key):m.columns;
-  c.table.columns=columns.map(key=>({...c.table.columns.find(col=>col.key===key),id:'bound-'+key,key,title:c.table.columns.find(col=>col.key===key)?.title||BINDING_FIELD_LABELS[key]||key,format:rows.some(r=>typeof r[key]==='number')?'number':'text'}));
+  const selected=c.table.columns.filter(col=>m.columns.includes(col.key)||(Array.isArray(col.cellParts)&&col.cellParts.filter(p=>Object.hasOwn(p,TABLE_CELL_PARTS.field)).every(p=>m.columns.includes(p[TABLE_CELL_PARTS.field]))));
+  const columns=selected.length?selected.map(col=>col.key):m.columns;
+  c.table.columns=columns.map(key=>{
+   const col=c.table.columns.find(col=>col.key===key);
+   if(col?.cellParts)return {...col};
+   return {...col,id:'bound-'+key,key,title:col?.title||BINDING_FIELD_LABELS[key]||key,format:rows.some(r=>typeof r[key]==='number')?'number':'text'};
+  });
   c.table.rows=rows;
  }else{
   const options=c.options;options.series=Array.isArray(options.series)?options.series:[options.series].filter(Boolean);const series=options.series[0]||{};

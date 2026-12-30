@@ -65,7 +65,7 @@ async function fetchDefinitionReceipt(reportId,requestId,restoreOfVersion){
  const query=restoreOfVersion!=null?'?restore_of_version='+encodeURIComponent(restoreOfVersion):'';
  return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/definitions/by-request/'+encodeURIComponent(requestId)+query,{timeoutMs:5000});
 }
-async function fetchAgentSession(reportId){return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/component/session?user='+encodeURIComponent(AGENT_USER));}
+async function fetchAgentSession(reportId,targetId){return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/component/session?user='+encodeURIComponent(AGENT_USER)+(targetId?'&targetId='+encodeURIComponent(targetId):''));}
 async function sendComponentChat(reportId,payload){
  return apiFetch('/api/reports/'+encodeURIComponent(reportId)+'/component/chat',{method:'POST',body:JSON.stringify({...payload,user:AGENT_USER})});
 }

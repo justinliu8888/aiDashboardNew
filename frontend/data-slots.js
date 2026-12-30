@@ -49,6 +49,10 @@ document.addEventListener('click',event=>{
  node.value=content;textEditorDraft.text.blocks.find(block=>block.id===root.dataset.blockId).content=content;renderTextEditorPreview();node.focus();node.setSelectionRange(start+token.length,start+token.length);
 });
 function materializeSlotComponent(component){
+ // G3（20261224）：已填充目标直通——带数载荷由服务端物化并带 payloadFill
+ // 标记（仅载荷携带，正式定义不带）。跳过绑定取数/重复归约/全局供数缓存，
+ // 避免预览值被二次填充覆盖（历史「预览与保存值不一致」故障形态）。
+ if(component&&component.payloadFill&&component.payloadFill.filled===true)return component;
  if(!component.dataSlots?.length&&!component.dataBindings?.targets?.length&&!slotTextBlocks(component).some(({block})=>block.content.includes('{{slots.')))return component;
  const c=migrateSlotOwner(normalizeReportComponent(clone(component))),values=new Map(),data=ownerBindings(c);
  const error=validateSlotContract(c)||(data.targets.length?validateBindingDefinition(c,data):'');
@@ -70,8 +74,49 @@ function materializeSlotComponent(component){
   values.set(s.id,value);
   for(const ref of slotReferences(c).filter(r=>r.slotId===s.id&&!r.textToken)){
    const target=componentAtPath(c,ref.path);if(!target)continue;
-   if(ref.slot.startsWith('text:')){const block=target.text?.blocks.find(b=>b.id===ref.slot.slice(5));if(block)block.content=slotDisplayValue(value,s);}
+   if(ref.slot==='title'){
+    // C2（20261225）：图表标题标量位——画布侧同样解析 {{slots.x}} 为同源值
+    const opts=target.options&&typeof target.options==='object'?target.options:null;
+    const titleCfg=opts&&typeof opts.title==='object'?opts.title:null;
+    if(titleCfg&&typeof titleCfg.text==='string'&&titleCfg.text.includes('{{slots.'))
+     titleCfg.text=titleCfg.text.replace(/\{\{slots\.([A-Za-z][A-Za-z0-9_]*)\}\}/g,(_,id)=>{
+      const v=values.get(id);return v===undefined?'--':slotDisplayValue(v,s);});
+   }
+   else if(ref.slot.startsWith('text:')){const block=target.text?.blocks.find(b=>b.id===ref.slot.slice(5));if(block)block.content=slotDisplayValue(value,s);}
    else if(s.valueType==='rows'){
+    // G3（20261224）：计划驱动槽位按引用声明的字段/系列映射填充（与后端
+    // apply_supply_to_component 同语义）——nameField/valueField 取列，
+    // series 数组按稳定系列 ID 逐系列填充；未声明的系列保留原数据。
+    const planRows=supplyPayload&&supplyPayload.source==='displayPlan'
+      &&Array.isArray(supplyPayload.rows)?supplyPayload.rows:null;
+    // 计划驱动的表格：行集按声明源直填，不扩列、不截断（与后端同语义）
+    if(planRows&&target&&target.type==='table'&&target.table&&typeof target.table==='object'){
+     target.table.rows=planRows.map(row=>({...row}));
+     continue;
+    }
+    const planOptions=target&&target.options&&typeof target.options==='object'
+      &&Array.isArray(target.options.series)?target.options:null;
+    if(planRows&&planOptions&&(ref.nameField||ref.series)){
+     const nf=String(ref.nameField||'name'),vf=String(ref.valueField||'value');
+     const mapped=(ref.series&&ref.series.length)?ref.series.map(entry=>{
+      const sid=String((entry&&entry.seriesId)||'');
+      const dest=planOptions.series.find(x=>x&&(x.id===sid||x.name===sid));
+      if(!dest)return null;
+      const enf=String((entry&&entry.nameField)||nf),evf=String((entry&&entry.valueField)||vf);
+      dest.data=planRows.map(row=>({name:row[enf],value:row[evf]}));
+      return true;
+     }).filter(Boolean):[];
+     const noSeriesList=!(ref.series&&ref.series.length);
+     let planMapped=false;
+     if(mapped.length||(noSeriesList&&planOptions.series[0])){
+      const dest=noSeriesList?planOptions.series[0]:null;
+      if(dest)dest.data=planRows.map(row=>({name:row[nf],value:row[vf]}));
+      if(planOptions.tooltip===undefined)
+       planOptions.tooltip={show:true,trigger:'item',formatter:'{b}: {c} ({d}%)'};
+      planMapped=true;
+     }
+     if(planMapped)continue; // 已按声明映射填充，跳过通用绑定视图覆盖
+    }
     const mapping=effView?.mapping||defaultBindingMapping(slotMeta(s),bindingRows({catalogId:'numeric-aggr',query:defaultBindingQuery()}).schema);
     // 复审第九轮（E）：未绑定且无供数时保留定义自带的静态示例数据（发布快照
     // 详情/画布示例可见）；已绑定（view 存在）但空仍清空，空态可见不伪装。
@@ -85,6 +130,24 @@ function materializeSlotComponent(component){
   }
  }
  for(const {block}of slotTextBlocks(c))block.content=block.content.replace(/\{\{slots\.([A-Za-z][A-Za-z0-9_]*)\}\}/g,(_,id)=>{const s=slotContracts(c).find(s=>s.id===id);return s?slotDisplayValue(values.get(id),s):'[失效槽位:'+id+']';});
+ // The canvas can receive the definition plus archived supply instead of a filled preview.
+ function fillChartTitles(node){
+  const title=node.options?.title;
+  if(!['custom','table','metrics','text','image'].includes(node.type)){
+   for(const entry of Array.isArray(title)?title:[title])for(const field of ['text','subtext']){
+    if(typeof entry?.[field]!=='string')continue;
+    entry[field]=entry[field].replace(/(?<!\\)\{\{slots\.([A-Za-z][A-Za-z0-9_]*)\}\}/g,(_,id)=>{
+     const slot=slotContracts(c).find(s=>s.id===id);
+     if(!slot||slot.valueType==='rows')return '[失效槽位:'+id+']';
+     const value=values.get(id);
+     return slot.valueType==='number'&&typeof value==='number'&&Number.isInteger(value)
+      ?value.toLocaleString('en-US'):slotDisplayValue(value,slot);
+    });
+   }
+  }
+  for(const child of node.custom?.items||[])fillChartTitles(child);
+ }
+ fillChartTitles(c);
  return c;
 }
 function generateSlotsFromTargets(component){

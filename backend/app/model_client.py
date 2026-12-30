@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
 
-from app.config import get_settings
+from app.config import get_settings, real_model_forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +59,11 @@ class ModelCallState:
     duration_ms: int | None = None
     first_output_ms: int | None = None
     first_content_ms: int | None = None
+    first_tool_ms: int | None = None
     stream_end_ms: int | None = None
     finish_reason: str = "未知"
     token_usage: str = "未知"
+    usage_detail: dict = field(default_factory=dict)
     response_id: str = "未知"
     output_length: int | None = None
     error_type: str | None = None
@@ -84,10 +86,31 @@ def token_usage_or_unknown(usage: Any) -> str:
     return f"prompt={prompt} completion={completion} total={total}"
 
 
+def usage_detail_of(usage: Any) -> dict:
+    """A（20261225）：prompt/completion/reasoning/cached 用量明细（缺失记 None）。"""
+    if usage is None:
+        return {"promptTokens": None, "completionTokens": None,
+                "reasoningTokens": None, "cachedTokens": None}
+    details = getattr(usage, "completion_tokens_details", None) or {}
+    prompt_details = getattr(usage, "prompt_tokens_details", None) or {}
+    return {
+        "promptTokens": getattr(usage, "prompt_tokens", None),
+        "completionTokens": getattr(usage, "completion_tokens", None),
+        "reasoningTokens": getattr(details, "reasoning_tokens", None),
+        "cachedTokens": getattr(prompt_details, "cached_tokens", None),
+    }
+
+
+def _require_real_model_allowed() -> None:
+    if real_model_forbidden():
+        raise RuntimeError("REPORT_FORBID_REAL_MODEL=1: real model client is disabled")
+
+
 class ReportDesignModelClient:
     """把外部模型包装成 ``async model_call(messages, on_delta=None) -> str``。"""
 
     def __init__(self) -> None:
+        _require_real_model_allowed()
         self._settings = get_settings()
         self._model = self._settings.design_model
         self._timeout = self._settings.llm_design_timeout
@@ -183,6 +206,7 @@ class ReportDesignModelClient:
         on_delta: Any | None = None,
         diagnostics_out: dict[str, Any] | None = None,
         timeout: float | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> ModelTurn:
         """跑一次模型，返回结构化回合（正文 + 零或多个完整工具调用）。
 
@@ -201,7 +225,7 @@ class ReportDesignModelClient:
         effective_timeout = self._timeout if timeout is None else min(self._timeout, float(timeout))
         try:
             turn = await asyncio.wait_for(
-                self._complete_turn(messages, state, started, on_delta, tools, None),
+                self._complete_turn(messages, state, started, on_delta, tools, extra_body),
                 timeout=effective_timeout,
             )
         except asyncio.TimeoutError as exc:
@@ -237,6 +261,9 @@ class ReportDesignModelClient:
             diagnostics_out.update({
                 "mode": "real", "model": self._model,
                 "finishReason": state.finish_reason, "usage": state.token_usage,
+                "usageDetail": state.usage_detail,
+                "firstContentMs": state.first_content_ms,
+                "firstToolMs": state.first_tool_ms,
                 "durationMs": state.duration_ms, "responseId": state.response_id,
             })
         return turn
@@ -269,8 +296,15 @@ class ReportDesignModelClient:
         extra_body: dict[str, Any] | None,
     ) -> ModelTurn:
         """流式读取：正文/思考增量转发回调；工具调用按 index 拼装完整回合。"""
+        _require_real_model_allowed()
         assert self._client is not None
         body = dict(extra_body or {})
+        # A（20261225）：推理档位——仅对已登记支持的型号注入 reasoning_effort；
+        # 未配置或未知型号完全省略参数（供应商缺省）。合并顺序：调用方
+        # extra_body 优先（不覆盖显式传入）。
+        effort = getattr(self._settings, "design_reasoning_effort", None)
+        if effort and self._model.casefold().startswith("glm-5.3"):
+            body.setdefault("reasoning_effort", effort)
         create_kwargs: dict[str, Any] = dict(
             model=self._model,
             temperature=self._settings.llm_temperature,
@@ -297,6 +331,7 @@ class ReportDesignModelClient:
                 chunk_usage = getattr(chunk, "usage", None)
                 if chunk_usage is not None:
                     usage = chunk_usage
+                    state.usage_detail = usage_detail_of(chunk_usage)
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
                     continue
@@ -316,12 +351,16 @@ class ReportDesignModelClient:
                 if isinstance(piece, str) and piece:
                     if first_output_ms is None:
                         first_output_ms = round((perf_counter() - started) * 1000)
+                    if state.first_content_ms is None:
+                        state.first_content_ms = round((perf_counter() - started) * 1000)
                     if on_delta is not None:
                         await _emit(on_delta, "content", piece)
                     content_parts.append(piece)
                 # 工具调用分片：按 index 拼装 id/name/arguments
                 tc_delta = getattr(delta, "tool_calls", None)
                 for frag in tc_delta or []:
+                    if state.first_tool_ms is None:
+                        state.first_tool_ms = round((perf_counter() - started) * 1000)
                     idx = getattr(frag, "index", 0)
                     if idx not in tool_acc:
                         tool_acc[idx] = {"id": "", "name": "", "arguments": ""}

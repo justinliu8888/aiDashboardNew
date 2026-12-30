@@ -66,7 +66,7 @@ async function main() {
                                   componentAfter: r1 }) } ] });
     await page.click('.paper-component[data-select="comp-a"]');
     await page.fill('#chat-input', '改成红色');
-    await page.press('#chat-input', 'Enter');
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
     await waitFor(async () => page.evaluate(() => !!document.querySelector('.assistant-proposal')), 40000);
     record('exact-r2: r1 草案已出', true, '');
 

@@ -36,6 +36,15 @@ function validateCustomConfig(config,depth=1,path='custom',checkCharts=false,bud
  if(!grid||typeof grid!=='object'||!['columns','rows'].every(k=>Number.isInteger(grid[k])&&grid[k]>=1&&grid[k]<=24))return path+'.grid.columns/rows 必须为 1–24 的整数';
  for(const [key,value] of [['grid.gap',grid.gap],['padding',config.padding]])if(value!==undefined&&(!Number.isFinite(value)||value<0||value>48))return path+'.'+key+' 必须在 0–48 之间';
  if(config.overflow!==undefined&&!['scroll','clip'].includes(config.overflow))return path+'.overflow 必须为 scroll 或 clip';
+ // G3（20261224）：受控轨道——columns/rows 缺省仍等分；tracks/rowTracks 声明
+ // 内容自适应(auto)、固定(px)、百分比(%)或剩余空间(1fr)，数量须与网格一致。
+ for(const [key,count] of [['grid.tracks',grid.columns],['grid.rowTracks',grid.rows]]){
+  const list=grid[key.split('.')[1]];
+  if(list===undefined)continue;
+  if(!Array.isArray(list)||list.length!==count||
+     list.some(t=>!['auto','1fr'].includes(t)&&!/^\d+(\.\d+)?(px|%)$/.test(String(t))))
+   return path+'.'+key+' 必须是数量与网格一致的轨道数组（auto/1fr/px/%）';
+ }
  if(!Array.isArray(config.items)||config.items.length>50)return path+'.items 必须是最多 50 项的子组件数组';
  const ids=new Set(),placed=[];
  for(let i=0;i<config.items.length;i++){
@@ -47,6 +56,8 @@ function validateCustomConfig(config,depth=1,path='custom',checkCharts=false,bud
   if(item.showTitle!==undefined&&typeof item.showTitle!=='boolean')return p+'.showTitle 必须是布尔值';
   if(item.showFrame!==undefined&&typeof item.showFrame!=='boolean')return p+'.showFrame 必须是布尔值';
   if(Object.hasOwn(item,'statWindow')||Object.hasOwn(item,'objectScope'))return p+' 的统计窗口和对象范围应配置在数据或指标绑定中';
+  // G3：item 级受控内边距（0–48px）——内容间距由声明控制（缺省保持 8px 旧观感）
+  if(item.itemPadding!==undefined&&(!Number.isFinite(item.itemPadding)||item.itemPadding<0||item.itemPadding>48))return p+'.itemPadding 必须在 0–48 之间';
   const l=item.layout;
   if(!l||!['x','y','w','h'].every(k=>Number.isInteger(l[k]))||l.x<0||l.y<0||l.w<1||l.h<1||l.x+l.w>grid.columns||l.y+l.h>grid.rows)return p+'.layout 超出当前容器网格或尺寸无效';
   if(placed.some(a=>l.x<a.x+a.w&&a.x<l.x+l.w&&l.y<a.y+a.h&&a.y<l.y+l.h))return p+'.layout 与同一容器中的其他子组件重叠';placed.push(l);
@@ -69,9 +80,15 @@ function renderCustomComponent(component,path,depth=1){
  const config=Object.hasOwn(component,'custom')?component.custom:customPresetConfig(),error=validateCustomConfig(config,depth);
  if(error)return '<div class="custom-config-error">'+esc(error)+'</div>';
  const g=config.grid,gap=g.gap??12,minHeight=g.rows*140+(g.rows-1)*gap;
- return `<div class="custom-container" data-custom-path="${esc(path)}" data-overflow="${config.overflow||'scroll'}" style="padding:${config.padding??8}px"><div class="custom-grid" style="grid-template-columns:repeat(${g.columns},minmax(0,1fr));grid-template-rows:repeat(${g.rows},minmax(0,1fr));gap:${gap}px;min-height:${minHeight}px">${config.items.map(item=>{
+ // G3：受控轨道渲染——声明 tracks/rowTracks 时按轨道（auto/px/%/1fr），
+ // 缺省保持等分网格（旧定义行为不变）。
+ const colTracks=Array.isArray(g.tracks)&&g.tracks.length===g.columns
+  ?g.tracks.join(' '):`repeat(${g.columns},minmax(0,1fr))`;
+ const rowTracks=Array.isArray(g.rowTracks)&&g.rowTracks.length===g.rows
+  ?g.rowTracks.join(' '):`repeat(${g.rows},minmax(0,1fr))`;
+ return `<div class="custom-container" data-custom-path="${esc(path)}" data-overflow="${config.overflow||'scroll'}" style="padding:${config.padding??8}px"><div class="custom-grid" style="grid-template-columns:${colTracks};grid-template-rows:${rowTracks};gap:${gap}px;min-height:${minHeight}px">${config.items.map(item=>{
   const childPath=path+'/'+encodeURIComponent(item.id),l=item.layout;
-  return `<section class="custom-item" data-show-frame="${item.showFrame!==false}" data-item-id="${esc(item.id)}" data-component-path="${esc(childPath)}" style="grid-column:${l.x+1}/span ${l.w};grid-row:${l.y+1}/span ${l.h}">${renderComponentBackground(item)}${item.showTitle===false?'':`<div class="custom-item-title">${esc(item.title)}</div>`}<div class="custom-item-content">${componentExample(item,childPath,depth)}</div></section>`;
+  return `<section class="custom-item" data-show-frame="${item.showFrame!==false}" data-item-id="${esc(item.id)}" data-component-path="${esc(childPath)}" style="grid-column:${l.x+1}/span ${l.w};grid-row:${l.y+1}/span ${l.h};padding:${Number.isFinite(item.itemPadding)?item.itemPadding:8}px">${renderComponentBackground(item)}${item.showTitle===false?'':`<div class="custom-item-title">${esc(item.title)}</div>`}<div class="custom-item-content">${componentExample(item,childPath,depth)}</div></section>`;
  }).join('')}</div></div>`;
 }
 document.addEventListener('change',event=>{

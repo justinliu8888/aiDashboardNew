@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS messages (
     payload         TEXT,
     client_msg_id   TEXT,
     request_id      TEXT,
+    target_id       TEXT,
     created_at      TEXT NOT NULL,
     UNIQUE (session_id, seq),
     UNIQUE (session_id, client_msg_id)
@@ -342,8 +343,63 @@ class Store:
             if "stop_requested" not in req_columns:
                 conn.execute("ALTER TABLE design_requests ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0")
             self._migrate_latest_design(conn)
+            # G4-T1（20261223）：messages 增可空 target_id——先加列再建索引
+            # （SCHEMA 的 executescript 先于本迁移执行，旧库上先建索引会失败）。
+            msg_columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
+            if "target_id" not in msg_columns:
+                conn.execute("ALTER TABLE messages ADD COLUMN target_id TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(session_id, target_id, seq)")
+            self._backfill_message_targets(conn)
         # sessions 重建必须在外层事务之外：PRAGMA foreign_keys 在事务内是 no-op。
         self._migrate_sessions_user_scope()
+
+    def _backfill_message_targets(self, conn: sqlite3.Connection) -> None:
+        """G4-T1：历史消息按持久化事实回填归属（幂等，只动 target_id IS NULL 行）。
+
+        来源（同父 session 内，且须指向同一目标才采纳）：
+        1) request_id → design_requests.target_id；
+        2) payload.applyReceipt.proposalId → proposals.target_id（应用回执例外，
+           消息行 request_id 为 NULL）。
+        多个有效来源给出不同目标、或归属无法证实 → 保留 NULL。不复制/删除记录。
+        """
+        rows = conn.execute(
+            "SELECT id, session_id, request_id, payload FROM messages WHERE target_id IS NULL"
+        ).fetchall()
+        if not rows:
+            return
+        import json as _json
+
+        for row in rows:
+            candidates: set[str] = set()
+            if row["request_id"]:
+                hit = conn.execute(
+                    "SELECT target_id FROM design_requests"
+                    " WHERE request_id = ? AND session_id = ?",
+                    (row["request_id"], row["session_id"]),
+                ).fetchone()
+                if hit and hit["target_id"]:
+                    candidates.add(str(hit["target_id"]))
+            payload = row["payload"]
+            if payload:
+                try:
+                    loaded = _json.loads(payload)
+                except (ValueError, TypeError):
+                    loaded = None
+                if isinstance(loaded, dict):
+                    receipt = loaded.get("applyReceipt") or {}
+                    pid = receipt.get("proposalId")
+                    if pid:
+                        phit = conn.execute(
+                            "SELECT target_id FROM proposals"
+                            " WHERE proposal_id = ? AND session_id = ?",
+                            (str(pid), row["session_id"]),
+                        ).fetchone()
+                        if phit and phit["target_id"]:
+                            candidates.add(str(phit["target_id"]))
+            if len(candidates) == 1:
+                conn.execute("UPDATE messages SET target_id = ? WHERE id = ?",
+                             (candidates.pop(), row["id"]))
 
     def _migrate_latest_design(self, conn: sqlite3.Connection) -> None:
         """M01/M02/M03 增量迁移（20261216 任务书 A 批）：幂等、可重复。
@@ -780,17 +836,32 @@ class Store:
         request_id: str | None,
         now: str,
         conn: sqlite3.Connection | None = None,
+        target_id: str | None = None,
     ) -> int:
+        """写一条消息。G4-T1：``target_id`` 显式传入优先；缺省时普通消息按
+        request_id → design_requests.target_id 自动归属（同 session）；应用回执
+        （request_id=NULL）由调用方从已核对的 proposal 传入目标；无目标留 NULL。
+        """
         if conn is None:
             with self.transaction() as owned:
                 return self.insert_message(
-                    session_id, role, content, payload, client_msg_id, request_id, now, conn=owned
+                    session_id, role, content, payload, client_msg_id, request_id, now,
+                    conn=owned, target_id=target_id,
                 )
+        if target_id is None and request_id:
+            hit = conn.execute(
+                "SELECT target_id FROM design_requests WHERE request_id = ? AND session_id = ?",
+                (request_id, session_id),
+            ).fetchone()
+            if hit and hit["target_id"]:
+                target_id = str(hit["target_id"])
         seq = self.next_seq(session_id, conn=conn)
         cursor = conn.execute(
-            "INSERT INTO messages (session_id, seq, role, content, payload, client_msg_id, request_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (session_id, seq, role, content, _dump(payload), client_msg_id, request_id, now),
+            "INSERT INTO messages (session_id, seq, role, content, payload, client_msg_id,"
+            " request_id, target_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, seq, role, content, _dump(payload), client_msg_id, request_id,
+             target_id, now),
         )
         return int(cursor.lastrowid) if cursor.lastrowid is not None else seq
 
@@ -829,6 +900,69 @@ class Store:
             record["payload"] = _load(record.get("payload"))
             result.append(record)
         return result
+
+    def list_messages_for_target(self, session_id: str, target_id: str,
+                                 limit: int | None = None) -> list[dict]:
+        """G4-T1：按目标读消息（原 seq 升序；取最近 N 条先过滤后倒序限 N 再恢复）。"""
+        base = ("SELECT * FROM messages WHERE session_id = ? AND target_id = ?")
+        if limit is not None and limit > 0:
+            rows = self._q(
+                base + " ORDER BY seq DESC LIMIT ?", (session_id, target_id, int(limit))
+            ).fetchall()
+            rows = list(reversed(rows))
+        else:
+            rows = self._q(base + " ORDER BY seq ASC", (session_id, target_id)).fetchall()
+        result = []
+        for row in rows:
+            record = dict(row)
+            record["payload"] = _load(record.get("payload"))
+            result.append(record)
+        return result
+
+    def latest_snapshot_for_target(self, session_id: str, target_id: str) -> dict | None:
+        """G4-T1：目标最近快照——快照经同 session 请求确认目标（不信任 JSON 内字段）。"""
+        row = self._q(
+            "SELECT m.request_id AS rid, m.snapshot_json, m.created_at"
+            " FROM memory_snapshots m"
+            " JOIN design_requests d ON d.request_id = m.request_id AND d.session_id = m.session_id"
+            " WHERE m.session_id = ? AND d.target_id = ?"
+            " ORDER BY m.created_at DESC LIMIT 1",
+            (session_id, target_id),
+        ).fetchone()
+        if not row:
+            return None
+        snapshot = _load(row["snapshot_json"]) or {}
+        snapshot["requestId"] = row["rid"]
+        return snapshot
+
+    def find_processing_request(self, session_id: str) -> dict | None:
+        """G4-T2：父 session 下任一 PROCESSING 请求（租约有效性由调用方判定）。"""
+        row = self._q(
+            "SELECT * FROM design_requests WHERE session_id = ? AND status = 'PROCESSING'"
+            " ORDER BY created_at DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        record = dict(row)
+        record["conditions"] = _load(record.pop("conditions_json")) or {}
+        record["result"] = _load(record.pop("result_json"))
+        return record
+
+    def active_request_for_target(self, session_id: str, target_id: str) -> dict | None:
+        """G4-T1：该目标当前未终结请求（PROCESSING / WAITING_CLARIFICATION）。"""
+        row = self._q(
+            "SELECT * FROM design_requests WHERE session_id = ? AND target_id = ?"
+            " AND status IN ('PROCESSING', 'WAITING_CLARIFICATION')"
+            " ORDER BY created_at DESC LIMIT 1",
+            (session_id, target_id),
+        ).fetchone()
+        if not row:
+            return None
+        record = dict(row)
+        record["conditions"] = _load(record.pop("conditions_json")) or {}
+        record["result"] = _load(record.pop("result_json"))
+        return record
 
     # ---------- 请求现场 ----------
 
@@ -1574,6 +1708,13 @@ class Store:
             "SELECT * FROM trace_runs WHERE trace_id = ?", (trace_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def list_trace_runs(self, limit: int = 50) -> list[dict]:
+        """A（20261225）：按时间列出 trace run（决策证据读回用，只读）。"""
+        rows = self._q(
+            "SELECT * FROM trace_runs ORDER BY started_at DESC, trace_id LIMIT ?",
+            (limit,)).fetchall()
+        return [dict(r) for r in rows]
 
     def list_failed_traces(self, report_id: str, user: str, limit: int) -> list[dict]:
         rows = self._q(

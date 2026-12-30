@@ -87,12 +87,25 @@ class FakeModelClient:
                     pass
                 break
         if diagnostics_out is not None:
-            diagnostics_out.update({"mode": "fake", "finishReason": "stop"})
+            # 与真实客户端同形状的用量诊断（A 20261226）：编排层据此写入
+            # model_finished 的 Trace meta；fake 数值恒零但键位一致。
+            diagnostics_out.update({
+                "mode": "fake", "finishReason": "stop",
+                "usage": "prompt 0 / completion 0",
+                "usageDetail": {"promptTokens": 0, "completionTokens": 0,
+                                "reasoningTokens": 0, "cachedTokens": 0},
+                "firstContentMs": 0, "firstToolMs": None,
+            })
         if self.scripted_errors:
             raise self.scripted_errors.pop(0)
         # 脚本化回合（优先级最高）
         if self.scripted_turns:
             entry = self.scripted_turns.pop(0)
+            if "repairFromFeedback" in entry:
+                # 20261223 G2：模拟「按真实反馈修复」——先在本轮已收输入中读到
+                # 指定反馈标记，再从结构化 issues 的 suggestions 选择修正目标；
+                # 读不到反馈/建议时给出放弃回复（不无条件按次序答对）。
+                entry = self._repair_from_feedback(entry["repairFromFeedback"])
             # 20261222 定向补修：条件脚本——{"whenInputContains": 文本, "then": 回合, "otherwise": 回合}。
             # 先检查**本轮已收到的输入**是否包含指定文本（如 SUPPLY_INVALID 反馈路径），
             # 不满足时走 otherwise（缺省为明确放弃回复）——保证模型"读到反馈才给正确答案"，
@@ -117,6 +130,27 @@ class FakeModelClient:
             return ModelTurn(content=content, finish_reason="stop")
         if self.scripted_outputs:
             return ModelTurn(content=self.scripted_outputs.pop(0), finish_reason="stop")
+        # G4 复核协议应答（20261224）：服务端发出 review-request 时，替身按协议
+        # 回 kind=review——逐条回 findings（requirements 全部 met，引用实测摘要），
+        # omissions 为空。真实模型的复核行为由真实模型决定；此处只验证链路与
+        # 服务端裁决（漏项/STALE/预算路径由 pytest 替身脚本覆盖）。
+        # 只应答本次显式请求，不从历史消息重放已经失效的 reviewId。
+        latest = messages[-1] if messages else {}
+        if latest.get("role") == "user":
+            try:
+                request = json.loads(latest.get("content") or "")
+            except (json.JSONDecodeError, TypeError):
+                request = None
+            if isinstance(request, dict) and request.get("role") == "review-request" and request.get("reviewId"):
+                findings = [{"requirementId": r.get("id"), "met": True,
+                             "evidence": "实测摘要核对一致"}
+                            for r in request.get("requirements") or []]
+                return ModelTurn(content=json.dumps({
+                    "kind": "review", "reviewId": request["reviewId"],
+                    "findings": findings, "omissions": [],
+                    **({"templateScope": {"met": True, "evidence": "测试替身核对剩余要求"}}
+                       if request.get("reviewSource") == "template-scoped" else {}),
+                    "summary": "复核完成"}, ensure_ascii=False), finish_reason="stop")
         # ---- 走规则模式（从首条 user 消息取 env）----
         # fake 不主动发起工具调用（除非通过 scripted_turns 脚本）。
         # 真实模型会根据工具声明自行决定是否调用工具。
@@ -135,6 +169,63 @@ class FakeModelClient:
             return ModelTurn(content=await self._emit_chunks(text, on_delta), finish_reason="stop")
         await _aio.sleep(0)
         return ModelTurn(content=text, finish_reason="stop")
+
+    def _repair_from_feedback(self, spec: dict) -> dict:
+        """按最后一轮实际输入中的结构化问题选择修正目标（模拟可修复模型）。"""
+        import re as _re
+        last = self.received_turns[-1] if self.received_turns else []
+        inputs_text = json.dumps(last, ensure_ascii=False)
+        require = str(spec.get("requireText") or "")
+        abandon = {"content": json.dumps({"kind": "reply", "reply":
+                    "条件未满足：模型输入未读到预期的结构化反馈（" + require + "），本轮不修改报表。"},
+                    ensure_ascii=False)}
+        if require and require not in inputs_text:
+            return abandon
+        picked = None
+        for msg in last:
+            content = msg.get("content")
+            if not isinstance(content, str) or "issues" not in content:
+                continue
+            payload = None
+            try:
+                payload = json.loads(content)
+            except (json.JSONDecodeError, TypeError):
+                # 直接候选入口的反馈是「人读文本 + 结构化 JSON」混合体：截取 JSON 段
+                idx = content.find('{"issues"')
+                if idx >= 0:
+                    try:
+                        payload = json.loads(content[idx:])
+                    except (json.JSONDecodeError, TypeError):
+                        payload = None
+            items = payload.get("issues") if isinstance(payload, dict) else None
+            for it in items or []:
+                det = it.get("details") or it
+                if str(det.get("slotId")) == str(spec.get("slotId")) and det.get("suggestions"):
+                    picked = det
+                    break
+            if picked:
+                break
+        if not picked or not (picked.get("suggestions") or []):
+            return abandon
+        choice = picked["suggestions"][0]
+        ref_path = str(picked.get("path") or "")
+        m = _re.search(r"\[(\d+)\]", ref_path)
+        if not m:
+            return abandon
+        ref_index = int(m.group(1))
+        comp = json.loads(json.dumps(spec.get("componentAfter"), ensure_ascii=False))
+        if not isinstance(comp, dict) or not isinstance(comp.get("slotReferences"), list) \
+                or ref_index >= len(comp["slotReferences"]):
+            return abandon
+        comp["slotReferences"][ref_index] = {
+            "path": choice["path"], "slot": choice["slot"],
+            "slotId": spec.get("slotId"), "targetType": choice["targetType"]}
+        out = {"kind": "candidate", "reply": spec.get("reply") or "已生成预览，等待确认应用。",
+               "summary": spec.get("summary") or "按反馈修正引用",
+               "componentAfter": comp}
+        if spec.get("supply") is not None:
+            out["supply"] = spec.get("supply")
+        return {"content": json.dumps(out, ensure_ascii=False)}
 
     async def _emit_chunks(self, full_text: str, on_delta: Any | None) -> str:
         import asyncio

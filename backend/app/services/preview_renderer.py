@@ -14,6 +14,8 @@ import asyncio
 import ipaddress
 import json
 import logging
+import os
+import signal
 import tempfile
 import time
 import uuid
@@ -26,21 +28,30 @@ logger = logging.getLogger(__name__)
 
 WORKER_PATH = Path(__file__).resolve().parents[3] / "frontend" / "验证" / "trial-render-worker.cjs"
 RENDERER_VERSION = "trial-render-v1"
-_STAGES = {"input", "launch", "context", "navigate", "render", "settle", "collect", "screenshot", "cleanup"}
+_STAGES = {"queue", "spawn", "input", "launch", "context", "navigate", "render", "settle", "collect",
+           "screenshot", "cleanup"}
 _WORKER_ERRORS = {"Error", "TypeError", "RangeError", "SyntaxError", "TimeoutError"}
+_CLEANUP_GRACE_SECONDS = 0.5
 
 
-def _worker_diagnostic(stream):
+def _worker_diagnostic(stream, fallback="spawn"):
     # 只认 worker 的固定标记。第三方库也可能向 stderr 写入 URL 或路径。
-    stream.seek(max(0, stream.seek(0, 2) - 2048))
-    stage, error = "worker", None
-    for line in stream.read(2048).decode("ascii", "replace").splitlines():
+    stream.seek(max(0, stream.seek(0, 2) - 4096))
+    raw_tail = stream.read(4096).decode("ascii", "replace")
+    stage, failed_stage, error, timings = fallback, None, None, {}
+    for line in raw_tail.splitlines():
         key, _, value = line.partition(":")
         if key == "render-stage" and value in _STAGES:
             stage = value
+        elif key == "render-failure-stage" and value in _STAGES:
+            failed_stage = value
         elif key == "render-error" and value in _WORKER_ERRORS:
             error = value
-    return stage, error
+        elif key == "render-timing":
+            name, _, ms = value.partition(":")
+            if name in _STAGES and ms.isdecimal() and len(ms) <= 10:
+                timings[name] = int(ms)
+    return failed_stage or stage, error, timings
 
 
 class RenderTimeoutError(asyncio.TimeoutError):
@@ -89,68 +100,115 @@ class PreviewRenderer:
         ``suppress_echarts``：仅测试注入——拦截 echarts 脚本请求，
         验证「缺 ECharts → 公共初始化失败按基础设施错误报告」。
         """
-        async with self._semaphore:
-            with tempfile.TemporaryFile() as diagnostic:
-                started = time.monotonic()
-                reason, error = "ok", None
-                try:
-                    result = await asyncio.wait_for(
-                        self._render_once(render_input, expected_input_hash, suppress_echarts, diagnostic),
-                        timeout=self.timeout_seconds,
-                    )
+        return await self._run(render_input, expected_input_hash, suppress_echarts, probe=False)
+
+    async def preflight(self) -> dict:
+        """用同一 worker 验证 Chrome、独立 context 和试做页，不提交候选。"""
+        return await self._run({}, "", False, probe=True)
+
+    async def _run(self, render_input, expected_input_hash, suppress_echarts, *, probe):
+        loop = asyncio.get_running_loop()
+        started = time.monotonic()
+        deadline = loop.time() + self.timeout_seconds
+        mode = "probe" if probe else "render"
+        stage, worker_error, attempts = "queue", None, []
+        reason, error = "ok", None
+        queue_ms = None
+        try:
+            async with asyncio.timeout_at(deadline), self._semaphore:
+                queue_ms = int((time.monotonic() - started) * 1000)
+                # 两次尝试复用同一份序列化输入，仅替换 worker 身份、目录和时限。
+                frozen = json.dumps({
+                    "baseUrl": self.base_url,
+                    "pageUrl": f"{self.base_url.rstrip('/')}/trial-render.html",
+                    "expectedInputHash": expected_input_hash,
+                    "viewport": render_input.get("viewport") or {"width": 480, "height": 270},
+                    "targetId": render_input.get("targetId"),
+                    "payload": render_input.get("payload"),
+                    "supplyDigest": render_input.get("supplyDigest") or {},
+                    "rendererVersion": RENDERER_VERSION,
+                    "suppressEcharts": bool(suppress_echarts),
+                    "probe": probe,
+                }, ensure_ascii=False)
+                for attempt in (1, 2):
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError
+                    with tempfile.TemporaryFile() as diagnostic:
+                        timing = {}
+                        retry = False
+                        try:
+                            result = await self._render_once(
+                                json.loads(frozen), diagnostic, remaining, attempt, timing,
+                            )
+                        except asyncio.TimeoutError:
+                            stage, worker_error, _ = _worker_diagnostic(diagnostic)
+                            retry = (attempt == 1 and stage == "launch" and worker_error == "TimeoutError"
+                                     and loop.time() < deadline)
+                            if not retry:
+                                raise
+                        finally:
+                            stage, worker_error, worker_timings = _worker_diagnostic(diagnostic)
+                            attempts.append({"attempt": attempt, "stage": stage,
+                                             "exceptionType": worker_error, "retry": retry,
+                                             "timingsMs": {**worker_timings, **timing}})
+                    if retry:
+                        logger.info("preview_render launch_retry mode=%s remaining_ms=%d",
+                                    mode, (deadline - loop.time()) * 1000)
+                        continue
                     if result.get("status") == "FAILED":
                         reason = "config_failed" if result.get("stage") == "config" else "render_failed"
+                    result["renderTiming"] = {"queueMs": queue_ms, "attempts": attempts}
                     return result
-                except asyncio.CancelledError:
-                    reason, error = "cancelled", "CancelledError"
-                    raise
-                except Exception as exc:
-                    failure = render_failure(exc, started, *_worker_diagnostic(diagnostic))
-                    reason, error = failure.diagnostic['reason'], failure.diagnostic['exceptionType']
-                    raise failure from exc
-                finally:
-                    stage, worker_error = _worker_diagnostic(diagnostic)
-                    logger.log(logging.INFO if reason in {"ok", "cancelled"} else logging.WARNING,
-                               "preview_render stage=%s elapsed_ms=%d exception_type=%s reason=%s",
-                               stage, (time.monotonic() - started) * 1000, worker_error or error or "none", reason)
+        except asyncio.CancelledError:
+            reason, error = "cancelled", "CancelledError"
+            raise
+        except Exception as exc:
+            failure = render_failure(exc, started, stage, worker_error)
+            reason, error = failure.diagnostic["reason"], failure.diagnostic["exceptionType"]
+            failure.diagnostic["renderTiming"] = {"queueMs": queue_ms, "attempts": attempts}
+            raise failure from exc
+        finally:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            logger.log(logging.INFO if reason in {"ok", "cancelled"} else logging.WARNING,
+                       "preview_render stage=%s elapsed_ms=%d exception_type=%s reason=%s "
+                       "mode=%s queue_ms=%d attempts=%s",
+                       stage, elapsed_ms, worker_error or error or "none", reason,
+                       mode, elapsed_ms if queue_ms is None else queue_ms, attempts)
 
-    async def _render_once(self, render_input: dict, expected_input_hash: str,
-                           suppress_echarts: bool, diagnostic) -> dict:
+    async def _render_once(self, worker_input, diagnostic, remaining, attempt, timing) -> dict:
         if not WORKER_PATH.exists():
             raise RenderInfraError(f"渲染 worker 不存在：{WORKER_PATH}")
         job_id = f"render-{uuid.uuid4().hex[:10]}"
         artifact_dir = self.artifact_dir / job_id
         artifact_dir.mkdir(parents=True, exist_ok=True)
-        worker_input = {
-            "jobId": job_id,
-            "baseUrl": self.base_url,
-            "pageUrl": f"{self.base_url}/trial-render.html",
-            "artifactDir": str(artifact_dir),
-            "expectedInputHash": expected_input_hash,
-            "viewport": render_input.get("viewport") or {"width": 480, "height": 270},
-            "targetId": render_input.get("targetId"),
-            "payload": render_input.get("payload"),
-            "supplyDigest": render_input.get("supplyDigest") or {},
-            "rendererVersion": RENDERER_VERSION,
-            "suppressEcharts": bool(suppress_echarts),
-        }
-        proc = await asyncio.create_subprocess_exec(
+        worker_input.update(jobId=job_id, artifactDir=str(artifact_dir))
+        started = time.monotonic()
+        spawn = asyncio.create_task(asyncio.create_subprocess_exec(
             self.node_binary, str(WORKER_PATH),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=diagnostic,
-        )
+            stderr=diagnostic, start_new_session=(os.name == "posix"),
+        ))
+        proc = None
         try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(json.dumps(worker_input, ensure_ascii=False).encode("utf-8")),
-                timeout=self.timeout_seconds,
-            )
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            # 超时/取消：清理本 job 子进程，不影响其他 job（A9）。
-            proc.kill()
+            proc = await asyncio.shield(spawn)
+            spent = time.monotonic() - started
+            timing["spawn"] = int(spent * 1000)
+            budget_ms = int((remaining - spent) * 1000)
+            if budget_ms <= 0:
+                raise asyncio.TimeoutError
+            worker_input.update(budgetMs=budget_ms, launchBudgetMs=max(1, budget_ms // (2 if attempt == 1 else 1)))
+            stdout, _ = await proc.communicate(json.dumps(worker_input, ensure_ascii=False).encode("utf-8"))
+        except BaseException:
+            # 即便取消恰好发生在 spawn，仍取得本次子进程的句柄后回收。
             try:
-                await proc.wait()
-            except Exception:  # noqa: BLE001
-                pass
+                if proc is None:
+                    proc = await asyncio.shield(spawn)
+                if proc.returncode is None:
+                    timing["reap"] = await _reap_worker(proc)
+            except OSError:
+                if proc is not None:
+                    logger.warning("preview_render worker_reap_failed")
             raise
         if proc.returncode == 3:
             raise asyncio.TimeoutError
@@ -173,6 +231,30 @@ class PreviewRenderer:
         result.setdefault("artifactDir", str(artifact_dir))
         result.setdefault("finishedAt", clock.iso(clock.now()))
         return result
+
+
+async def _reap_worker(proc):
+    started = time.monotonic()
+    # Node handles TERM so Playwright can close its detached Chrome group.
+    # Hard fallback is scoped to this job's session; never search by browser name.
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        pass
+    drain = asyncio.create_task(proc.communicate())
+    try:
+        await asyncio.wait({drain}, timeout=_CLEANUP_GRACE_SECONDS)
+    finally:
+        if not drain.done():
+            try:
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except ProcessLookupError:
+                pass
+        await asyncio.shield(drain)
+    return int((time.monotonic() - started) * 1000)
 
 
 def local_render_origin(server: Any) -> str:

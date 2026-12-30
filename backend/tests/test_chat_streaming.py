@@ -472,6 +472,11 @@ def test_lease_renewal_and_deadline(tmp_path, monkeypatch):
     record = store.get_request(result["requestId"])
     # 执行已正常释放（token 清空），说明续租循环在调用期间没有让租约过期。
     assert record["execution_token"] == ""
+    proposal = result["proposal"]
+    pid, revision = proposal["proposalId"], proposal["proposalRevision"]
+    saved_draft = store.get_proposal(pid)
+    saved_revision = store.get_revision(pid, revision)
+    official = workspace.read_current("rpt-lease", "tester")
 
     # 场景二：超过全轮截止时间的调用被收敛为失败（等待上限=剩余时间）。
     settings.round_deadline_seconds = 1
@@ -482,5 +487,22 @@ def test_lease_renewal_and_deadline(tmp_path, monkeypatch):
         "targetId": "comp-a"}))
     elapsed = time.monotonic() - started
     assert result2["status"] == "FAILED"
-    assert elapsed < 25, f"截止时间应提前收敛，实际 {elapsed:.1f}s"
-    assert result2["failure"]["code"] == "MODEL_CALL_FAILED"
+    assert elapsed < 5, f"1 秒截止应提前收敛，实际 {elapsed:.1f}s"
+    # 20261227 断言修正：整轮截止（round_deadline_seconds=1）在模型调用前
+    # 被显式判 DEADLINE_TIMEOUT（600s 预算特性），不再折损为模型调用失败。
+    assert result2["failure"]["code"] == "DEADLINE_TIMEOUT"
+    assert result2.get("proposal") is None
+    failed = store.get_request(result2["requestId"])
+    assert failed["execution_token"] == ""
+    assert workspace.read_current("rpt-lease", "tester") == official
+    assert (store.get_proposal(pid), store.get_revision(pid, revision)) == (saved_draft, saved_revision)
+
+    fake.chunk_plan = None
+    fake.scripted_turns.append({"content": '{"kind":"reply","reply":"已重新处理。"}'})
+    retried = asyncio.run(agent.handle_message("rpt-lease", "tester", {
+        "message": "改成柱状图，其他不变", "clientMessageId": "m-deadline-retry",
+        "targetId": "comp-a"}))
+    assert retried["status"] == "COMPLETED" and retried["requestId"] != result2["requestId"]
+    assert retried["reply"] == "已重新处理。"
+    print(f"G3 deadline: elapsed={elapsed:.2f}s, official=v{official['version']}, "
+          f"draft={pid} r{revision}, released=True, retry={retried['status']}")

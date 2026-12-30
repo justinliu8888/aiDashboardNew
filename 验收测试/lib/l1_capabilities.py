@@ -603,7 +603,9 @@ def _build() -> dict:
     add("CAP.S07", "S", "description", [B("description", SLOT + "test_s06_s07_required_and_description", "说明变更供数复用")])
     add("CAP.S08", "S", "slotReferences 稳定path", [B("all-positions", SLOT + "test_s08_references_all_positions", "全位置引用"),
                                                     B("nested", REUSE["nested-child-slot"], "内层引用"),
-                                                    B("contract", REUSE["binding-contract"], "错误引用拒")])
+                                                    B("contract", REUSE["binding-contract"], "错误引用拒"),
+                                                    B("ref-issue-actual", "tests/test_l1_trial_thread_atoms.py::test_ref_issue_identifies_actual_position", "20261223：错路径与错位置名分别拒绝，actual 提交值不同且可区分（slotReferences[i]+slotId）"),
+                                                    B("ref-suggest-bindable", "tests/test_l1_trial_thread_atoms.py::test_ref_suggestions_match_slot_role", "20261223：推荐集合按数据角色过滤（行集槽排除文本位置）且逐项经生产校验器可绑定；非法候选仍拒绝不自动修写")])
     add("CAP.S09", "S", "移除引用", [B("remove-ref", SLOT + "test_s09_remove_reference", "其他引用保留"),
                                      B("shared", REUSE["shared-ref-delete"], "共享保护"),
                                      B("last", REUSE["last-ref-delete"], "最后引用保留")])
@@ -732,7 +734,9 @@ def _build() -> dict:
     RSRC = "backend report_agent/workspace/chat_streaming + frontend report-assistant"
     add("CAP.R01", "R", RSRC, [B("clarify-target", REUSE["clarify-original"], "澄清归属"),
                                B("authoritative", REUSE["p04-authoritative"], "权威恢复"),
-                               B("resume", REUSE["clarify-resume"], "原任务续接")],
+                               B("resume", REUSE["clarify-resume"], "原任务续接"),
+                               B("thread-get-selected-only", "tests/test_l1_trial_thread_atoms.py::test_thread_get_returns_only_selected_history", "20261223 G4：同报表同名不同 ID 组件 A/B 均有消息；按目标线程读回只含本目标完整消息（有序、不含对方），读取前后消息行数与正式版本不变"),
+                               B("thread-memory-filter-before-window", "tests/test_l1_trial_thread_atoms.py::test_thread_memory_filters_before_recent_limit", "20261223 G4：A 有独特条件/消息/快照，B 随后产生超过六条消息与更新快照；切回 A 时 fake 模型实际接收的 Memory 中 A 标记存在、B 标记不存在（先按组件过滤再截取最近六条），不只断言请求目标")],
         layer2=[("ui-question", "页面问题恢复=第二层（P04 fake 分支已覆盖三分支）")])
     add("CAP.R02", "R", RSRC, [B("multiturn", REUSE["multiturn-proposal"], "r2继承"),
                                B("preserve", REUSE["style-preserve"], "时间/供数继承")])
@@ -843,6 +847,7 @@ def _build() -> dict:
     add("CAP.R28", "R", RSRC, [B("restart", REUSE["restart-migrated"], "重建恢复"),
                                B("applied", REUSE["applied-restores"], "版本供数读回"),
                                B("history", REUSE["design-history"], "历史身份")])
+
 
     return caps
 

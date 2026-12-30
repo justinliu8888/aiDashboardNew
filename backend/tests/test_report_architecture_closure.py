@@ -1281,7 +1281,11 @@ def test_actor_scope_production_writes_and_stop_permission(tmp_path, monkeypatch
     store.create_report("rpt-stop", "停止权限", "tester", make_template(),
                         clock.iso(clock.now()))
     script_candidate(env, json.loads(json.dumps(make_template()["sections"][1])))
-    result = send(env, "rpt-stop", "改图", "m-stop")
+    # 20261227 断言修正：旧链路在候选被拒（目标不一致）后仍以 COMPLETED 收尾，
+    # 掩盖生成失败；G3 终答守卫（12-26/27）将「回复替代修正」判为
+    # GENERATION_UNFINISHED（FAILED）。此用例只需要一次活跃执行取得
+    # requestId，候选应对准授权目标 comp-b 真实完成。
+    result = send(env, "rpt-stop", "改图", "m-stop", target="comp-b")
     assert result["status"] in {"COMPLETED", "WAITING_CLARIFICATION"}
     request_id = result["requestId"]
     from fastapi.testclient import TestClient

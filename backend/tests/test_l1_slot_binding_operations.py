@@ -69,14 +69,17 @@ def test_s01_slot_shapes(env, shape, valueType, target_type):
     assert outcome.component_after["dataSlots"][0]["shape"] == shape
 
 
+# 20261227 断言修正（B §3.2）：旧反馈只有「槽位名称或类型无效」一类泛化
+# 文案；规范化入口改为结构化错误——准确路径+收到类型+允许值+最短修正示例。
+# 拦截的反例不变（同一批 bad 输入全部仍被拒），断言改为匹配新文案的关键词。
 @pytest.mark.parametrize("bad,matcher", [
     (dict(LINE_SLOT, id="1bad"), "ID"),
     (dict(LINE_SLOT, id=""), "ID"),
-    (dict(LINE_SLOT, label=""), "名称"),
-    (dict(LINE_SLOT, shape="bubble"), "名称或类型"),
-    (dict(LINE_SLOT, shape="pie", valueType="number"), "数据角色"),
-    (dict(LINE_SLOT, precision=7), "精度"),
-    (dict(LINE_SLOT, format="sci"), "格式"),
+    (dict(LINE_SLOT, label=""), "label 必须是非空字符串"),
+    (dict(LINE_SLOT, shape="bubble"), "shape 必须是"),
+    (dict(LINE_SLOT, shape="pie", valueType="number"), "与 shape='pie' 推导的 'rows' 冲突"),
+    (dict(LINE_SLOT, precision=7), "precision 必须是 0–6 的整数"),
+    (dict(LINE_SLOT, format="sci"), "format 必须是"),
 ], ids=["bad-id-prefix", "empty-id", "empty-label", "unknown-shape", "role-mismatch", "precision-7", "unknown-format"])
 def test_s01_slot_errors(env, bad, matcher):
     baseline = slot_component(dict(LINE_SLOT))

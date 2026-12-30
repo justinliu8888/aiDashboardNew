@@ -59,6 +59,7 @@ def test_env_overrides_dotenv(tmp_path, monkeypatch):
     env_file.write_text("REPORT_LEASE_SECONDS=7\nREPORT_SIM_GENERATOR_VERSION=from-dotenv\n",
                         encoding="utf-8")
     monkeypatch.setenv("REPORT_ENV_FILE", str(env_file))
+    monkeypatch.setattr("app.config.real_model_forbidden", lambda: False)
     monkeypatch.delenv("REPORT_LEASE_SECONDS", raising=False)
     monkeypatch.delenv("REPORT_SIM_GENERATOR_VERSION", raising=False)
     from_dotenv = Settings()

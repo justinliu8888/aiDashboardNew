@@ -24,8 +24,11 @@ from typing import Any
 
 from app.services import clock
 from app.services.component_contract import (
+    CHART_TITLE_TOKEN_RE,
     TEXT_TOKEN_RE,
+    chart_title_fields,
     component_at_path,
+    table_text_fields,
     slot_references,
 )
 
@@ -540,6 +543,20 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
                         slots.get(match.group(1)) or slot, results.get(match.group(1))),
                     block.get("content") or "")
                 block["simulatedValue"] = True
+        elif ref.get("slot") == "title":
+            # C2（20261225 补修）：图表标题标量位——解析 {{slots.x}} 标记为
+            # 同源派生值（如圆心总数），保留其余 title 配置（居中等）。
+            options = target.setdefault("options", {})
+            if isinstance(options, dict):
+                title_cfg = options.setdefault("title", {})
+                if isinstance(title_cfg, dict):
+                    text = str(title_cfg.get("text") or "")
+                    if "{{slots." in text:
+                        title_cfg["text"] = TEXT_TOKEN_RE.sub(
+                            lambda match: _format_slot_value(
+                                slots.get(match.group(1)) or slot, results.get(match.group(1))),
+                            text)
+                        title_cfg["simulatedValue"] = True
         elif ref.get("slot", "").startswith("metric:"):
             # §3.3/A3：指标项填充——只写 value，保留标签/单位/样式。
             item_id = ref["slot"][7:]
@@ -549,22 +566,29 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
                 item["value"] = payload.get("value") if payload else None
         elif ref.get("slot") == "table" or (ref.get("slot") == "chart" and target.get("type") == "table"):
             # §3.3/A3：表格保留已有列定义与标题，仅补缺失 key 的新列，再填行。
+            # G2/G3（20261224）：计划驱动的槽位按声明列集展示——不扩列、不截断
+            # （02B：分页限量只影响可见行，不改变行集依据；错误扩列是历史故障形态）。
             if slot.get("valueType") == "rows" and payload:
                 rows = payload.get("rows") or []
                 table_cfg = target.setdefault("table", {})
                 existing = table_cfg.get("columns") or []
-                keys = [k for k in (list(rows[0].keys()) if rows else []) if k != "unit"]
-                columns = list(existing)
-                known = {c.get("key") for c in columns}
-                for key in keys:
-                    if key in known:
-                        continue
-                    columns.append({"id": key, "key": key,
-                                    "title": {"time": "时间", "value": "数值", "unit": "单位",
-                                              "name": "名称"}.get(key, key),
-                                    "format": "number" if isinstance(rows[0].get(key), (int, float)) else "text"})
-                table_cfg["columns"] = columns
-                table_cfg["rows"] = copy.deepcopy(rows[:20])
+                if payload.get("source") == "displayPlan":
+                    table_cfg["rows"] = copy.deepcopy(rows)
+                else:
+                    keys = [k for k in (list(rows[0].keys()) if rows else []) if k != "unit"]
+                    columns = list(existing)
+                    known = {c.get("key") for c in columns}
+                    known.update(field for c in columns if 'cellParts' in c
+                                 for _, field in table_text_fields(c))
+                    for key in keys:
+                        if key in known:
+                            continue
+                        columns.append({"id": key, "key": key,
+                                        "title": {"time": "时间", "value": "数值", "unit": "单位",
+                                                  "name": "名称"}.get(key, key),
+                                        "format": "number" if isinstance(rows[0].get(key), (int, float)) else "text"})
+                    table_cfg["columns"] = columns
+                    table_cfg["rows"] = copy.deepcopy(rows[:20])
         elif ref.get("slot") == "chart":
             if target.get("type") == "gauge":
                 # A2：仪表盘填入原有 gauge 系列的值，保留量程与样式。
@@ -584,8 +608,56 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
             if slot.get("valueType") != "rows" or not payload:
                 continue
             rows = payload.get("rows") or []
+            # G3（20261224）：引用级字段映射与稳定系列映射——
+            # ``nameField/valueField`` 声明行集合到系列的取值字段；
+            # ``series`` 数组按稳定系列 ID 逐个填充（同心/多系列共享同一源），
+            # 未声明的系列保留原数据（静态系列不动）。这修复「多系列图被通用
+            # 重建成单系列、额外系列被 None 对齐成空环/空线」一类填数缺陷。
+            name_field = str(ref.get("nameField") or "name")
+            value_field = str(ref.get("valueField") or "value")
+            ref_series = ref.get("series")
+            options_cfg = target.get("options")
+            existing_series = options_cfg.get("series") \
+                if isinstance(options_cfg, dict) else None
+            if isinstance(ref_series, list) and ref_series and \
+                    isinstance(existing_series, list) and existing_series:
+                def _find_series(entry: dict) -> dict | None:
+                    sid = str(entry.get("seriesId") or "")
+                    for cand in existing_series:
+                        if isinstance(cand, dict) and sid and \
+                                (cand.get("id") == sid or cand.get("name") == sid):
+                            return cand
+                    idx = entry.get("index")
+                    if isinstance(idx, int) and 0 <= idx < len(existing_series) and \
+                            isinstance(existing_series[idx], dict):
+                        return existing_series[idx]
+                    return None
+
+                mapped_any = False
+                for entry in ref_series:
+                    if not isinstance(entry, dict):
+                        continue
+                    dest = _find_series(entry)
+                    if dest is None:
+                        continue
+                    nf = str(entry.get("nameField") or name_field)
+                    vf = str(entry.get("valueField") or value_field)
+                    dest["data"] = [{"name": row.get(nf), "value": row.get(vf)}
+                                    for row in rows]
+                    mapped_any = True
+                if mapped_any:
+                    # G3：受控悬停模板（ECharts 原生格式符——类别/数值/占比），
+                    # 同心系列共享同一 tooltip 声明；不执行模型脚本。
+                    options_out = target.setdefault("options", {})
+                    if isinstance(options_out, dict):
+                        options_out.setdefault("tooltip", {
+                            "show": True, "trigger": "item",
+                            "formatter": "{b}: {c} ({d}%)"})
+                    continue  # 已按声明映射填充，不落回通用重建
             new_options = _chart_options_for(target.get("type"), rows,
-                                             slot, target)
+                                             slot, target,
+                                             name_field=name_field,
+                                             value_field=value_field)
             existing_options = target.get("options")
             if target.get("type") == "sankey" and payload is not None:
                 # 桑基：节点来自同一供数载荷，连线为 rows；保留配色布局。
@@ -594,6 +666,8 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
                 series0["data"] = copy.deepcopy(payload.get("nodes") or _sankey_nodes(rows))
                 series0["links"] = copy.deepcopy(rows)
                 existing_options = target.get("options")
+                if isinstance(existing_options, dict) and "title" in existing_options:
+                    new_options["title"] = existing_options["title"]
                 if (isinstance(existing_options, dict)
                         and isinstance(existing_options.get("series"), list)
                         and existing_options["series"]):
@@ -618,11 +692,13 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
                     style_keys = {k: v for k, v in src.items()
                                   if k not in {"data", "type"}}
                     merged_series[i] = {**series, **style_keys}
-                # A3：多系列按稳定系列键/顺序对齐——供数只填它声明的系列，
-                # 其余原系列保留名称与样式，数据与新类目长度对齐（缺值 None）。
+                # A3：多系列按稳定系列键/顺序对齐——供数只填它声明的系列。
+                # 20261227 修正：其余原系列整条保留（含候选声明的静态数据）。
+                # 此前把未绑定系列的数据对齐成 None——填数器破坏了候选的
+                # 正确输入，投影核对按 implementation_fault 拒绝（CAP.C31：
+                # 加第二条静态数据系列必须原样保留）。
                 for src_extra in existing_series[len(merged_series):]:
-                    aligned = [None] * category_count
-                    merged_series.append({**copy.deepcopy(src_extra), "data": aligned})
+                    merged_series.append(copy.deepcopy(src_extra))
                 # A3：原 options 的字段级保留——轴标题/图例/提示/颜色/网格等
                 # 以原配置为准，仅类目数据由供数更新。
                 for key in ("xAxis", "yAxis"):
@@ -645,19 +721,23 @@ def apply_supply_to_component(component: dict, results: dict[str, dict]) -> dict
                         merged[key] = copy.deepcopy(existing_options[key])
                 target["options"] = merged
             else:
+                if isinstance(existing_options, dict) and "title" in existing_options:
+                    new_options["title"] = existing_options["title"]
                 target["options"] = new_options
+    def _replace(match: Any) -> str:
+        slot = slots.get(match.group(1))
+        if slot is None:
+            return f"[失效槽位:{match.group(1)}]"
+        return _format_slot_value(slot, results.get(match.group(1)))
+
+    for _, entry, field in chart_title_fields(filled):
+        entry[field] = CHART_TITLE_TOKEN_RE.sub(_replace, entry[field])
+
     # 兜底：文本槽位标记（未显式登记引用的）也按各自槽位逐个替换。
     for item in text_blocks_of(filled):
         content = item["block"].get("content") or ""
         if "{{slots." not in content:
             continue
-
-        def _replace(match: Any) -> str:
-            slot = slots.get(match.group(1))
-            if slot is None:
-                return f"[失效槽位:{match.group(1)}]"
-            payload = results.get(match.group(1))
-            return _format_slot_value(slot, payload)
 
         item["block"]["content"] = TEXT_TOKEN_RE.sub(_replace, content)
     return filled
@@ -673,8 +753,13 @@ _AXIS_TITLE_KEYS = ("name", "nameTextStyle", "nameGap", "nameLocation")
 
 
 def _chart_options_for(component_type: str, rows: list[dict], slot: dict,
-                       target: dict | None = None) -> dict:
-    """生成图表 options（渲染端直接可用的必要子集；A2 各数据角色分别构造）。"""
+                       target: dict | None = None,
+                       *, name_field: str = "name",
+                       value_field: str = "value") -> dict:
+    """生成图表 options（渲染端直接可用的必要子集；A2 各数据角色分别构造）。
+
+    G3（20261224）：饼/环类目名与取值按引用声明的 nameField/valueField；
+    未声明时保持旧 name/value 约定。"""
     colors = ["#5b8cff", "#44d59a", "#ffc46b", "#f47e9b", "#8ac9fa"]
     base = {
         "animation": False, "backgroundColor": "transparent", "color": colors,
@@ -688,8 +773,8 @@ def _chart_options_for(component_type: str, rows: list[dict], slot: dict,
 
     if component_type in {"pie", "donut", "rose"}:
         radius = {"donut": ["43%", "78%"], "rose": ["16%", "80%"]}.get(component_type, ["0%", "78%"])
-        categories = [str(row.get("name", "")) for row in rows]
-        values = [row.get("value") for row in rows]
+        categories = [str(row.get(name_field, "")) for row in rows]
+        values = [row.get(value_field) for row in rows]
         return {**base, "series": [{"type": "pie", "radius": radius, "label": {"show": False},
                                     "data": [{"name": c, "value": v} for c, v in zip(categories, values)]}]}
 

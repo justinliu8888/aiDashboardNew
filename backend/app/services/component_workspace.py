@@ -16,7 +16,7 @@ from app.storage.sqlite_store import (
     Store,
     VersionConflict,
 )
-from app.services import clock
+from app.services import clock, display_requirements
 from app.services.component_contract import (
     apply_binding_cleanup,
     normalize_component,
@@ -25,6 +25,20 @@ from app.services.component_contract import (
 )
 from app.services.simulated_data import apply_supply_to_component
 from app.services.trial_service import canonical_sha256
+
+
+def g5_receipt_binding(receipt: dict) -> str:
+    """发布时写入请求快照；补渲染可替换渲染结果，但不可改变验收范围。"""
+    proof = receipt.get("proof") or {}
+    return canonical_sha256({
+        **{key: receipt.get(key) for key in (
+            "trialId", "trialRevision", "requirementsVersion", "requirementsDigest",
+            "displayPlanIdentity", "supplyIdentity", "reviewProof")},
+        "proof": {key: proof.get(key) for key in (
+            "componentHash", "supplyHash", "contextHash", "previewPayloadHash")}
+        | ({"exampleProvenanceHash": proof["exampleProvenanceHash"]}
+           if proof.get("exampleProvenanceHash") else {}),
+    })
 
 
 class WorkspaceService:
@@ -282,7 +296,8 @@ class WorkspaceService:
                 content_hash = canonical_sha256({"settings": effective_settings or {},
                                                  "definition": definition})
         # Pending-cleanup exceptions are valid only before confirmation.
-        issues = validate_full_definition(definition, settings=effective_settings)
+        issues = validate_full_definition(definition, settings=effective_settings,
+                                          legacy_table_baseline=current_definition)
         errors = [i for i in issues if i.get("severity") == "ERROR"]
         if errors:
             raise SchemaInvalid(errors, issues)
@@ -511,6 +526,96 @@ class WorkspaceService:
 
     # ---------- 应用（确认草案）：事务内完成全部检查与合入 ----------
 
+    def _check_revision_proof(self, proposal: dict, revision_row: dict, component: dict,
+                              supply: dict | None, *, applying: bool = False,
+                              require_review: bool = True) -> None:
+        code = "APPLY_PROOF_MISMATCH" if applying else "PREVIEW_PROOF_MISMATCH"
+
+        def mismatch() -> None:
+            raise ApplyRejected("草案凭据与原验证结果不一致，请重新生成草案", code=code)
+
+        receipt = revision_row.get("trial_receipt") or {}
+        proof = receipt.get("proof") or {}
+        for key, value in (("componentHash", component),
+                           ("previewPayloadHash", revision_row.get("preview_payload")),
+                           ("exampleProvenanceHash", receipt.get("exampleProvenance"))):
+            if proof.get(key) and (value is None or proof[key] != canonical_sha256(value)):
+                mismatch()
+        if supply is not None and proof.get("supplyHash"):
+            if proof["supplyHash"] != canonical_sha256({
+                "window": supply.get("window"), "signatures": supply.get("signatures"),
+                "results": supply.get("results"), "dataIdentity": supply.get("data_identity"),
+                "generatorVersion": supply.get("generator_version"),
+            }):
+                mismatch()
+
+        request_id = revision_row.get("request_id")
+        snapshot = self.store.load_snapshot(proposal["session_id"], request_id) if request_id else None
+        binding = (snapshot or {}).get("g5ReceiptBinding")
+        review = receipt.get("reviewProof")
+        plan_scoped = bool(component.get("displayDataPlan"))
+        base_version = proposal["base_version"]
+        if binding is not None:
+            ref = (snapshot or {}).get("proposalRef") or {}
+            if (ref.get("proposalId") != proposal["proposal_id"]
+                    or ref.get("proposalRevision") != revision_row["revision"]
+                    or ref.get("targetId") != proposal["target_id"]
+                    or not isinstance(ref.get("baseVersion"), int)
+                    or (applying and ref["baseVersion"] != base_version)):
+                mismatch()
+            base_version = ref["baseVersion"]
+            if (not all(proof.get(key) for key in (
+                    "componentHash", "supplyHash", "contextHash", "previewPayloadHash"))
+                    or not revision_row.get("supply_id")
+                    or binding != g5_receipt_binding(receipt)
+                    or (receipt.get("supplyIdentity") or {}).get("supplyId") != revision_row.get("supply_id")):
+                mismatch()
+            render = receipt.get("render") or {}
+            if render.get("status") == "ok" and (
+                    not proof.get("renderInputHash")
+                    or proof["renderInputHash"] != render.get("renderInputHash")):
+                mismatch()
+        elif review is not None:
+            mismatch()
+
+        if supply is not None and (binding is not None or plan_scoped):
+            identities = {s.get("dataIdentity") for s in supply["signatures"]
+                          if s.get("source") == "displayPlan"}
+            plan_identity = receipt.get("displayPlanIdentity")
+            if ((plan_scoped or identities or plan_identity)
+                    and (not plan_identity or identities != {plan_identity})):
+                mismatch()
+            if supply.get("report_id") != proposal["report_id"] or supply.get("target_id") != proposal["target_id"]:
+                mismatch()
+
+        # 没有历史验收记录时不能把补渲染当作语义复核。
+        req_digest = receipt.get("requirementsDigest")
+        needs_review = plan_scoped or (
+            binding is None and req_digest not in (None, "", display_requirements.requirements_digest([])))
+        if review is None and (not needs_review or (not require_review and binding is None)):
+            return
+        if not isinstance(review, dict) or review.get("status") != "ACCEPTED" or not review.get("reviewId"):
+            raise ApplyRejected("该草案缺少已通过的语义复核，请重新生成草案",
+                                code="REVIEW_NOT_VERIFIED")
+        requirements = review.get("requirements")
+        findings = review.get("findings")
+        if (not isinstance(requirements, list) or not isinstance(findings, list)
+                or any(not isinstance(r, dict) or not isinstance(r.get("id"), str) for r in requirements)
+                or any(not isinstance(f, dict) or not isinstance(f.get("requirementId"), str)
+                       for f in findings)):
+            mismatch()
+        if (display_requirements.requirements_digest(requirements) != req_digest
+                or display_requirements.requirement_version(requirements, base_version=base_version)
+                != receipt.get("requirementsVersion")):
+            mismatch()
+        known = {r["id"] for r in requirements}
+        mandatory = {r["id"] for r in requirements if r.get("mandatory", True)}
+        met = {f["requirementId"] for f in findings if f.get("met") is True}
+        if not mandatory <= met or any(f["requirementId"] not in known or f.get("met") is not True
+                                       for f in findings):
+            raise ApplyRejected("该草案仍有未通过复核的要求，请重新生成草案",
+                                code="REVIEW_NOT_VERIFIED")
+
     def apply_revision(
         self,
         *,
@@ -532,148 +637,113 @@ class WorkspaceService:
         import hashlib
         import uuid
 
-        proposal = self.store.get_proposal(proposal_id)
-        if proposal is None:
-            raise ApplyRejected("草案不存在或已失效", code="PROPOSAL_NOT_FOUND")
-        if proposal["report_id"] != report_id:
-            raise ApplyRejected("草案不属于该报表", code="PROPOSAL_MISMATCH")
-        revision_row = self.store.get_revision(proposal_id, revision)
-        if revision_row is None:
-            raise ApplyRejected("草案修订不存在", code="REVISION_NOT_FOUND")
-
-        content_hash = hashlib.sha256(_canonical(revision_row["component_after"]).encode("utf-8")).hexdigest()
-
-        now_iso = clock.iso(clock.now())
-        # 复审第九轮（D）：**先核对报表访问权限，再查回执**——跨用户用同键重放
-        # 必须被权限拒绝，而不是读回他人回执。
-        record = self.get_report(report_id, user)
-        existing = self.store.get_receipt(idempotency_key)
-        if existing is not None:
-            # D3：同键必须绑定同一（修订、基线、内容）——跨修订/基线/内容均冲突。
-            if (existing["content_hash"] != content_hash
-                    or existing["proposal_id"] != proposal_id
-                    or int(existing.get("revision") or 0) != int(revision)
-                    or int(existing.get("base_version") or 0) != int(base_version)):
-                raise ApplyRejected(
-                    "同一幂等键已绑定其他修订、基线或内容，拒绝重复使用",
-                    code="IDEMPOTENCY_CONFLICT")
-            return existing["receipt"]
-
-        if record["confirmed"]:
-            raise ApplyRejected("当前模板已确认锁定，不可再应用修改", code="LOCKED")
-        if int(record["current_version"]) != int(base_version):
-            raise ApplyRejected(
-                f"基线不一致：草案基于 v{base_version}，当前报表已是 v{record['current_version']}，"
-                "请基于最新版本重新生成。",
-                code="BASELINE_CONFLICT",
-            )
-        if proposal["status"] != "WAITING_CONFIRMATION" or int(proposal["current_revision"]) != int(revision):
-            raise ApplyRejected(
-                "该修订已不是当前待确认草案（可能已被新修订替换、放弃或应用）",
-                code="STALE_REVISION",
-            )
-        target_id = proposal["target_id"]
-        current_definition = self.store.get_definition(report_id) or {}
-        sections = current_definition.get("sections") or []
-        target = next((c for c in sections if c.get("id") == target_id), None)
-        if target is None:
-            raise ApplyRejected("目标组件已删除，无法应用", code="TARGET_GONE")
-
-        from app.services.component_contract import (
-            inherit_bindings,
-            normalize_component,
-            validate_component_changes,
-        )
-        from app.services.trial_service import canonical_sha256
-
-        before = normalize_component(target)
-        # A1.2：正式保存与试做共用同一条范围规则——候选省略存量 dataBindings
-        # 时按身份继承，避免「试做通过、Apply 被同一既有绑定拒绝」。
-        after = inherit_bindings(before, revision_row["component_after"])
-        errors, _diff = validate_component_changes(before, after)
-        if errors:
-            raise ApplyRejected("候选未通过白名单校验：" + "；".join(errors), code="CANDIDATE_REJECTED")
-
-        # §3.6：核对试做凭据与候选/供数的对应关系。存量无凭据草案必须先经
-        # Preview 补凭据验证；直接 Apply 返回 PREVIEW_REQUIRED。
-        trial_receipt = revision_row.get("trial_receipt") or {}
-        proof = trial_receipt.get("proof") or {}
-        supply = self.store.get_supply(revision_row["supply_id"]) if revision_row.get("supply_id") else None
-        if revision_row.get("supply_id") and supply is None:
-            # 关卡 D：凭据指向的供数记录缺失——拒绝，不能写空关联。
-            raise ApplyRejected(
-                "草案凭据指向的供数记录不存在，拒绝应用；请重新预览以补建供数",
-                code="MISSING_SUPPLY_RECORD",
-            )
-        if not proof:
-            raise ApplyRejected(
-                "该草案修订缺少试做凭据，请先预览以验证候选（Preview 将补齐验证）",
-                code="PREVIEW_REQUIRED",
-            )
-        component_hash = canonical_sha256(normalize_component(after))
-        if proof.get("componentHash") and proof["componentHash"] != component_hash:
-            raise ApplyRejected("试做凭据与候选内容不对应（componentHash 不一致）",
-                                code="APPLY_PROOF_MISMATCH")
-        if supply is not None and proof.get("supplyHash"):
-            expected_supply_hash = canonical_sha256({
-                "window": supply.get("window"), "signatures": supply.get("signatures"),
-                "results": supply.get("results"), "dataIdentity": supply.get("data_identity"),
-                "generatorVersion": supply.get("generator_version"),
-            })
-            if proof["supplyHash"] != expected_supply_hash:
-                raise ApplyRejected("试做凭据与供数记录不对应（supplyHash 不一致）",
-                                    code="APPLY_PROOF_MISMATCH")
-        # A4.1：渲染未验证（SKIPPED/FAILED/缺失）的草案不可应用——用户服务只
-        # 应用经真实渲染验证的结果；未配置渲染器的环境明确拒绝而非放宽。
-        render_status = (trial_receipt.get("render") or {}).get("status")
-        if render_status != "ok":
-            raise ApplyRejected(
-                "该草案未通过真实渲染验证（当前状态："
-                f"{render_status or '缺失'}），不能应用；请配置渲染器后重新预览验证",
-                code="RENDER_NOT_VERIFIED",
-            )
-
-        new_template = _replace_section(current_definition, target_id, after)
-        definition_changed = _canonical(before) != _canonical(normalize_component(after))
-        # P1-2（复审）：供数变化也构成实质变化——组件定义相同、仅供数窗口/
-        # 数据身份不同时必须增版并关联新凭据，否则草案 APPLIED 而刷新仍读旧数据。
-        current_link = self.store.latest_version_preview_at_or_before(
-            report_id, target_id, int(base_version),
-            component_hash=canonical_sha256(before))
-        current_supply = self.store.get_supply(current_link["supply_id"]) \
-            if current_link is not None and current_link.get("supply_id") else None
-        supply_effective = bool(supply and supply.get("results"))
-        current_effective = bool(current_supply and current_supply.get("results"))
-        supply_changed = supply_effective and (
-            not current_effective
-            or (current_supply.get("data_identity") != supply.get("data_identity")))
-        changed = definition_changed or supply_changed
-
         with self.store.transaction() as conn:
-            # 复审第九轮（D）：事务内确认幂等——两个同时到达的同键确认在 SQLite
-            # 写事务串行化后，后者在此读到前者已提交的回执并原样返回（只写一次、
-            # 回执相同）；同键但绑定不同修订/基线/内容仍按冲突拒绝。
-            tx_existing = conn.execute(
-                "SELECT * FROM apply_receipts WHERE idempotency_key = ?",
-                (idempotency_key,)).fetchone()
-            if tx_existing is not None:
-                if (tx_existing["content_hash"] != content_hash
-                        or tx_existing["proposal_id"] != proposal_id
-                        or int(tx_existing["revision"] or 0) != int(revision)
-                        or int(tx_existing["base_version"] or 0) != int(base_version)):
+            record = self.get_report(report_id, user)
+            proposal = self.store.get_proposal(proposal_id)
+            if proposal is None:
+                raise ApplyRejected("草案不存在或已失效", code="PROPOSAL_NOT_FOUND")
+            if proposal["report_id"] != report_id:
+                raise ApplyRejected("草案不属于该报表", code="PROPOSAL_MISMATCH")
+            revision_row = self.store.get_revision(proposal_id, revision)
+            if revision_row is None:
+                raise ApplyRejected("草案修订不存在", code="REVISION_NOT_FOUND")
+
+            content_hash = hashlib.sha256(_canonical(revision_row["component_after"]).encode("utf-8")).hexdigest()
+
+            now_iso = clock.iso(clock.now())
+            existing = self.store.get_receipt(idempotency_key)
+            if existing is not None:
+                # D3：同键必须绑定同一（修订、基线、内容）——跨修订/基线/内容均冲突。
+                if (existing["content_hash"] != content_hash
+                        or existing["proposal_id"] != proposal_id
+                        or int(existing.get("revision") or 0) != int(revision)
+                        or int(existing.get("base_version") or 0) != int(base_version)):
                     raise ApplyRejected(
                         "同一幂等键已绑定其他修订、基线或内容，拒绝重复使用",
                         code="IDEMPOTENCY_CONFLICT")
-                receipt_payload = json.loads(tx_existing["receipt_json"] or "null")
-                if receipt_payload is not None:
-                    return receipt_payload
-                raise ApplyRejected("同键回执已在提交中，请稍后重读", code="IDEMPOTENCY_CONFLICT")
-            # 双重检查：事务内再核对一次当前版本与修订状态（原子状态约束）。
-            row = conn.execute(
-                "SELECT current_version, confirmed FROM reports WHERE report_id = ?", (report_id,)
-            ).fetchone()
-            if row is None or int(row["current_version"]) != int(base_version) or row["confirmed"]:
-                raise ApplyRejected("状态已变化，应用被拒绝，请刷新后重试", code="BASELINE_CONFLICT")
+                return existing["receipt"]
+
+            if record["confirmed"]:
+                raise ApplyRejected("当前模板已确认锁定，不可再应用修改", code="LOCKED")
+            if (int(record["current_version"]) != int(base_version)
+                    or int(proposal["base_version"]) != int(base_version)):
+                raise ApplyRejected(
+                    f"基线不一致：草案基于 v{base_version}，当前报表已是 v{record['current_version']}，"
+                    "请基于最新版本重新生成。",
+                    code="BASELINE_CONFLICT",
+                )
+            if proposal["status"] != "WAITING_CONFIRMATION" or int(proposal["current_revision"]) != int(revision):
+                raise ApplyRejected(
+                    "该修订已不是当前待确认草案（可能已被新修订替换、放弃或应用）",
+                    code="STALE_REVISION",
+                )
+            target_id = proposal["target_id"]
+            current_definition = self.store.get_definition(report_id) or {}
+            sections = current_definition.get("sections") or []
+            target = next((c for c in sections if c.get("id") == target_id), None)
+            if target is None:
+                raise ApplyRejected("目标组件已删除，无法应用", code="TARGET_GONE")
+
+            from app.services.component_contract import (
+                inherit_bindings,
+                normalize_component,
+                validate_component_changes,
+            )
+            from app.services.trial_service import canonical_sha256
+
+            before = normalize_component(target)
+            # A1.2：正式保存与试做共用同一条范围规则——候选省略存量 dataBindings
+            # 时按身份继承，避免「试做通过、Apply 被同一既有绑定拒绝」。
+            after = inherit_bindings(before, revision_row["component_after"])
+            errors, _diff = validate_component_changes(before, after)
+            if errors:
+                raise ApplyRejected("候选未通过白名单校验：" + "；".join(errors), code="CANDIDATE_REJECTED")
+
+            # §3.6：核对试做凭据与候选/供数的对应关系。存量无凭据草案必须先经
+            # Preview 补凭据验证；直接 Apply 返回 PREVIEW_REQUIRED。
+            trial_receipt = revision_row.get("trial_receipt") or {}
+            proof = trial_receipt.get("proof") or {}
+            supply = self.store.get_supply(revision_row["supply_id"]) if revision_row.get("supply_id") else None
+            normalized_after = normalize_component(after)
+            self._check_revision_proof(proposal, revision_row, normalized_after, supply, applying=True)
+            if revision_row.get("supply_id") and supply is None:
+                # 关卡 D：凭据指向的供数记录缺失——拒绝，不能写空关联。
+                raise ApplyRejected(
+                    "草案凭据指向的供数记录不存在，拒绝应用；请重新预览以补建供数",
+                    code="MISSING_SUPPLY_RECORD",
+                )
+            if not proof:
+                raise ApplyRejected(
+                    "该草案修订缺少试做凭据，请先预览以验证候选（Preview 将补齐验证）",
+                    code="PREVIEW_REQUIRED",
+                )
+            component_hash = canonical_sha256(normalized_after)
+            # A4.1：渲染未验证（SKIPPED/FAILED/缺失）的草案不可应用——用户服务只
+            # 应用经真实渲染验证的结果；未配置渲染器的环境明确拒绝而非放宽。
+            render_status = (trial_receipt.get("render") or {}).get("status")
+            if render_status != "ok":
+                raise ApplyRejected(
+                    "该草案未通过真实渲染验证（当前状态："
+                    f"{render_status or '缺失'}），不能应用；请配置渲染器后重新预览验证",
+                    code="RENDER_NOT_VERIFIED",
+                )
+
+            new_template = _replace_section(current_definition, target_id, after)
+            definition_changed = _canonical(before) != _canonical(normalized_after)
+            # P1-2（复审）：供数变化也构成实质变化——组件定义相同、仅供数窗口/
+            # 数据身份不同时必须增版并关联新凭据，否则草案 APPLIED 而刷新仍读旧数据。
+            current_link = self.store.latest_version_preview_at_or_before(
+                report_id, target_id, int(base_version),
+                component_hash=canonical_sha256(before))
+            current_supply = self.store.get_supply(current_link["supply_id"]) \
+                if current_link is not None and current_link.get("supply_id") else None
+            supply_effective = bool(supply and supply.get("results"))
+            current_effective = bool(current_supply and current_supply.get("results"))
+            supply_changed = supply_effective and (
+                not current_effective
+                or (current_supply.get("data_identity") != supply.get("data_identity")))
+            changed = definition_changed or supply_changed
+
             cursor = conn.execute(
                 "UPDATE proposals SET status = 'APPLIED', updated_at = ?"
                 " WHERE proposal_id = ? AND status = 'WAITING_CONFIRMATION' AND current_revision = ?",
@@ -733,9 +803,11 @@ class WorkspaceService:
                 if changed else
                 f"展示草案 {proposal_id} 修订 r{revision} 与当前版本一致，未生成新版本。"
             )
+            # G4-T1：应用回执例外——request_id=NULL，目标从已核对的 proposal 传入。
             self.store.insert_message(
                 proposal["session_id"], "agent", apply_note,
                 {"applyReceipt": receipt}, None, None, now_iso, conn=conn,
+                target_id=proposal["target_id"],
             )
             self.store.insert_receipt({
                 "idempotency_key": idempotency_key,
@@ -822,20 +894,16 @@ class WorkspaceService:
         trial_receipt = revision_row.get("trial_receipt") or {}
         payload = revision_row.get("preview_payload")
         render_status = (trial_receipt.get("render") or {}).get("status")
+        supply_id = revision_row.get("supply_id")
+        supply = self.store.get_supply(supply_id) if supply_id else None
+        component = normalize_component(revision_row["component_after"])
+        self._check_revision_proof(proposal, revision_row, component, supply,
+                                   require_review=renderer is not None or render_status == "ok")
         # P1-3（复审）：凭据未通过真实渲染验证（SKIPPED/FAILED）且当前已配置
         # 渲染器时，对同一候选重新试渲染并更新凭据——否则草案按提示重新
         # 预览后仍停留在 SKIPPED，永远无法应用（死锁）。已验证凭据直接消费。
         if trial_receipt.get("proof") and payload and (
                 render_status == "ok" or renderer is None):
-            proof = trial_receipt["proof"]
-            component_hash = canonical_sha256(normalize_component(revision_row["component_after"]))
-            if proof.get("componentHash") and proof["componentHash"] != component_hash:
-                raise ApplyRejected("固化凭据与候选内容不一致", code="PREVIEW_PROOF_MISMATCH")
-            payload_hash = canonical_sha256(payload)
-            if proof.get("previewPayloadHash") and proof["previewPayloadHash"] != payload_hash:
-                raise ApplyRejected("固化预览载荷与凭据不一致", code="PREVIEW_PROOF_MISMATCH")
-            supply_id = revision_row.get("supply_id")
-            supply = self.store.get_supply(supply_id) if supply_id else None
             if supply_id and supply is None:
                 # 复审第九轮（D）：有凭据但供数记录丢失——先按凭据窗口确定性重放，
                 # 能核对（supply_id 与 supplyHash 均一致）则补录后按已验证返回；
@@ -846,6 +914,8 @@ class WorkspaceService:
                         "草案凭据指向的供数记录已丢失，且无法按原窗口核对恢复；"
                         "请重新生成草案",
                         code="SUPPLY_LOST_REGENERATE_REQUIRED")
+                self._check_revision_proof(proposal, revision_row, component, restored,
+                                           require_review=False)
                 with self.store.transaction() as conn:
                     self.store.insert_supply({
                         **restored, "proposal_id": proposal_id, "revision": revision,
@@ -879,6 +949,9 @@ class WorkspaceService:
             proposal_params=proposal_params, renderer=renderer,
         )
         outcome = await service.execute(revision_row["component_after"])
+        if outcome.code == "REVIEW_PENDING":
+            raise ApplyRejected("该草案缺少已通过的语义复核，请重新生成草案",
+                                code="REVIEW_NOT_VERIFIED")
         if not outcome.ok:
             raise ApplyRejected(
                 "存量草案试做验证未通过：" + "；".join(i.message for i in outcome.issues),
@@ -889,9 +962,15 @@ class WorkspaceService:
         if current_proposal.get("status") != "WAITING_CONFIRMATION" \
                 or int(current_proposal.get("current_revision") or 0) != int(revision):
             raise ApplyRejected("修订已失效，补凭据取消", code="STALE_REVISION")
+        # G5（20261224）：存量凭据的版本字段结转——同一候选同一验证范围，
+        # backfill 不追认新结论也不丢失原要求/计划身份（02A §4.2）。
+        prior_receipt = revision_row.get("trial_receipt") or {}
         trial_receipt = {
             "trialId": outcome.proof.get("trialId"),
             "trialRevision": outcome.trial_revision,
+            "requirementsVersion": prior_receipt.get("requirementsVersion") or "",
+            "requirementsDigest": prior_receipt.get("requirementsDigest") or "",
+            "displayPlanIdentity": prior_receipt.get("displayPlanIdentity"),
             "proof": outcome.proof,
             "render": {k: v for k, v in (outcome.render or {}).items()
                        if k in {"status", "rendererVersion", "viewport", "componentCount",
@@ -935,7 +1014,7 @@ class WorkspaceService:
         更新凭据的 render 段——不重跑完整试做，避免当前生成器重算签名导致
         旧草案（如 sim-v1）被换数、Apply 因 supplyHash 不符被拒。
         """
-        from app.services.preview_renderer import RenderInfraError
+        from app.services.preview_renderer import PreviewRenderer, RenderInfraError
         from app.services.trial_service import canonical_sha256
 
         payload = revision_row.get("preview_payload") or {}
@@ -943,14 +1022,6 @@ class WorkspaceService:
         # 载荷/候选与原凭据不一致时明确拒绝，避免第一次预览 rendered、
         # 第二次 Apply 才拒绝的错位。
         old_receipt_check = revision_row.get("trial_receipt") or {}
-        old_proof_check = old_receipt_check.get("proof") or {}
-        component_hash_check = canonical_sha256(normalize_component(revision_row["component_after"]))
-        if old_proof_check.get("componentHash") and old_proof_check["componentHash"] != component_hash_check:
-            raise ApplyRejected("固化凭据与候选内容不一致", code="PREVIEW_PROOF_MISMATCH")
-        if old_proof_check.get("previewPayloadHash"):
-            payload_hash_check = canonical_sha256(payload)
-            if old_proof_check["previewPayloadHash"] != payload_hash_check:
-                raise ApplyRejected("固化预览载荷与凭据不一致", code="PREVIEW_PROOF_MISMATCH")
         supply = self.store.get_supply(revision_row["supply_id"]) if revision_row.get("supply_id") else None
         if revision_row.get("supply_id") and supply is None:
             # 复审第十轮（D）：SKIPPED 且供数记录丢失——与已验证分支同一纪律：
@@ -961,16 +1032,17 @@ class WorkspaceService:
                 raise ApplyRejected(
                     "草案凭据指向的供数记录已丢失，且无法按原窗口核对恢复；请重新生成草案",
                     code="SUPPLY_LOST_REGENERATE_REQUIRED")
-            with self.store.transaction() as conn:
-                self.store.insert_supply({
-                    **restored, "proposal_id": proposal["proposal_id"], "revision": revision,
-                    "created_at": clock.iso(clock.now())}, conn=conn)
             supply = restored
+        else:
+            restored = None
+        self._check_revision_proof(proposal, revision_row,
+                                   normalize_component(revision_row["component_after"]), supply)
         target_id = str(proposal["target_id"])
-        viewport = {"width": 480, "height": 270}
+        previous_render = old_receipt_check.get("render") or {}
         render_input = {
             "payload": payload, "targetId": target_id,
-            "rendererVersion": "trial-render-v1", "viewport": viewport,
+            "rendererVersion": previous_render.get("rendererVersion") or "trial-render-v1",
+            "viewport": previous_render.get("viewport") or {"width": 480, "height": 270},
             "supplyDigest": {
                 "dataIdentity": (supply or {}).get("data_identity"),
                 "generatorVersion": (supply or {}).get("generator_version"),
@@ -990,10 +1062,22 @@ class WorkspaceService:
         except asyncio.CancelledError:
             raise ApplyRejected("重新渲染被取消，原草案与凭据保留",
                                 code="PREVIEW_TRIAL_CANCELLED")
+        except Exception as exc:
+            raise ApplyRejected("重新渲染失败，原草案与凭据保留", code="PREVIEW_TRIAL_FAILED") from exc
         if not isinstance(render, dict) or render.get("status") != "ok":
             raise ApplyRejected(
-                f"重新渲染未通过（状态：{(render or {}).get('status') or '未知'}）",
+                "重新渲染未通过，原草案与凭据保留",
                 code="PREVIEW_TRIAL_FAILED")
+        if render.get("renderInputHash") not in (None, expected_input_hash):
+            raise ApplyRejected("渲染结果不属于该预览载荷", code="PREVIEW_PROOF_MISMATCH")
+        if isinstance(renderer, PreviewRenderer):
+            from app.services.display_projection import verify_rendered_pies
+
+            target = next((section for section in payload.get('sections', [])
+                           if section.get('id') == target_id), {})
+            if verify_rendered_pies(revision_row['component_after'], target, render):
+                raise ApplyRejected('重开预览的圆环与固化数据不一致；原草案与凭据保留',
+                                    code='PREVIEW_TRIAL_FAILED')
         # 核对修订仍有效后更新凭据：render 段换新，component/supply/载荷哈希原样保留。
         current_proposal = self.store.get_proposal(proposal["proposal_id"]) or {}
         if current_proposal.get("status") != "WAITING_CONFIRMATION" \
@@ -1002,14 +1086,16 @@ class WorkspaceService:
         old_receipt = revision_row.get("trial_receipt") or {}
         old_proof = old_receipt.get("proof") or {}
         proof = dict(old_proof)
-        proof["renderInputHash"] = render.get("renderInputHash") or expected_input_hash
+        proof["renderInputHash"] = expected_input_hash
         render_view = {k: v for k, v in render.items()
                        if k in {"status", "rendererVersion", "viewport", "componentCount",
                                 "chartCount", "seriesTypes", "errors", "screenshotRef",
                                 "renderInputHash"}}
+        render_view["renderInputHash"] = expected_input_hash
+        # G5（20261224）：重验证只换 render 段——要求/计划身份等版本字段
+        # 原样结转（同一载荷补证不改变验证范围，02A §4.2）。
         trial_receipt = {
-            "trialId": old_receipt.get("trialId"),
-            "trialRevision": old_receipt.get("trialRevision"),
+            **old_receipt,
             "proof": proof,
             "render": render_view,
             "dependencyImpacts": old_receipt.get("dependencyImpacts"),
@@ -1019,6 +1105,22 @@ class WorkspaceService:
         }
         # D2：重验证在同一事务更新凭据+载荷+supply_id（指向原供数记录）。
         with self.store.transaction() as conn:
+            pid = proposal["proposal_id"]
+            current = self.store.get_proposal(pid) or {}
+            if (current.get("status") != "WAITING_CONFIRMATION"
+                    or current.get("current_revision") != revision
+                    or self.store.get_revision(pid, revision) != revision_row):
+                raise ApplyRejected("修订已变化，重新验证取消，请刷新草案", code="STALE_REVISION")
+            live_supply = self.store.get_supply(revision_row["supply_id"]) if revision_row.get("supply_id") else None
+            if restored is not None and live_supply is None:
+                self.store.insert_supply({
+                    **restored, "proposal_id": pid, "revision": revision,
+                    "created_at": clock.iso(clock.now())}, conn=conn)
+                live_supply = restored
+            if supply is not None and live_supply is None:
+                raise ApplyRejected("供数状态已变化，请重新预览", code="MISSING_SUPPLY_RECORD")
+            self._check_revision_proof(current, revision_row,
+                                       normalize_component(revision_row["component_after"]), live_supply)
             self.store.update_revision_meta(
                 proposal["proposal_id"], revision,
                 trial_receipt=trial_receipt, preview_payload=payload,
@@ -1053,6 +1155,10 @@ class WorkspaceService:
             "trialReceipt": {
                 "trialId": trial_receipt.get("trialId"),
                 "trialRevision": trial_receipt.get("trialRevision"),
+                # G5（20261224）：凭据版本字段随预览投影返回（要求/计划身份）
+                "requirementsVersion": trial_receipt.get("requirementsVersion") or "",
+                "requirementsDigest": trial_receipt.get("requirementsDigest") or "",
+                "displayPlanIdentity": trial_receipt.get("displayPlanIdentity"),
                 "proof": trial_receipt.get("proof"),
                 "render": trial_receipt.get("render"),
                 "dependencyImpacts": trial_receipt.get("dependencyImpacts"),

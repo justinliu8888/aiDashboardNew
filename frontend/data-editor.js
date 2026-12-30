@@ -31,12 +31,23 @@ function renderDataEditorPreview(){
  const error=draft.kind==='metrics'?validateMetricsConfig(draft.config):validateTableConfig(draft.config);dataEditorError(error);if(error)return;
  const root=document.querySelector('#data-editor-preview');if(root)root.innerHTML=renderComponentEditorPreview({...draft.component,[draft.kind]:draft.config});
 }
+function tableBorderControls(config){
+ const border=config.borderStyle||{},rules=TABLE_BORDER_STYLE;
+ return `<div class="row">
+  <label>边框色<input type="color" data-table-border="color" value="${esc(border.color??rules.color.default)}"></label>
+  <label>边框透明度<input type="number" min="0" max="1" step="0.05" data-table-border="opacity" value="${border.opacity??rules.opacity.default}"></label>
+  <label>边框宽度<input type="number" min="0" max="48" step="0.5" data-table-border="width" value="${border.width??rules.width.default}"></label>
+  <label>边框范围<select data-table-border="scope">
+   ${[['all','全部'],['outer','仅外框'],['inner','仅内部线']].map(([value,label])=>`<option value="${value}" ${(border.scope??rules.scope.default)===value?'selected':''}>${label}</option>`).join('')}
+  </select></label>
+ </div>`;
+}
 function openDataEditor(){
  if(page!=='design'||state.confirmed||busy||document.body.classList.contains('canvas-full'))return;
  const component=state.template?.sections.find(c=>c.id===selected);if(!['metrics','table'].includes(component?.type))return;
  const kind=component.type,config=withComponentDataConfig(component)[kind],error=kind==='metrics'?validateMetricsConfig(config):validateTableConfig(config);if(error){toast(error+'，请通过代码编辑修正');return;}
  const settings=kind==='metrics'?`<div class="row"><label>排列<select data-data-root="columns"><option value="auto" ${config.columns==='auto'||config.columns===undefined?'selected':''}>自动</option>${[1,2,3,4,5,6].map(n=>`<option value="${n}" ${config.columns===n?'selected':''}>${n} 列</option>`).join('')}</select></label><label>间距<input type="number" min="0" max="48" data-data-root="gap" value="${config.gap??8}"></label></div>${btn('添加指标','data-entry-add','plus',true)}`:`<div class="row"><label>密度<select data-data-root="density">${[['compact','紧凑'],['normal','标准'],['comfortable','宽松']].map(([v,label])=>`<option value="${v}" ${(config.density||'compact')===v?'selected':''}>${label}</option>`).join('')}</select></label>${[['showHeader','表头',config.showHeader!==false],['showRowNumber','行号',config.showRowNumber===true],['striped','斑马纹',config.striped!==false],['bordered','边框',config.bordered!==false]].map(([key,label,checked])=>`<label class="data-check"><input type="checkbox" data-data-root="${key}" ${checked?'checked':''}>${label}</label>`).join('')}</div>`;
- modal(kind==='metrics'?'指标卡配置':'数据表配置',`<div class="data-editor-tools">${settings}</div><div class="data-editor-content"><div class="data-editor-left">${kind==='table'?'<div class="data-editor-tabs" role="tablist"><button type="button" role="tab" data-data-tab="columns" data-action="data-tab">列配置</button><button type="button" role="tab" data-data-tab="rows" data-action="data-tab">示例数据</button></div>':''}<div id="data-editor-list"></div></div><aside class="data-editor-preview report-result"><h3>预览</h3><div id="data-editor-preview"></div></aside></div><div id="data-editor-error" role="alert"></div>`,btn('取消','close')+btn('保存配置','data-editor-save','check',true));
+ modal(kind==='metrics'?'指标卡配置':'数据表配置',`<div class="data-editor-tools">${settings}${kind==='table'?tableBorderControls(config):''}</div><div class="data-editor-content"><div class="data-editor-left">${kind==='table'?'<div class="data-editor-tabs" role="tablist"><button type="button" role="tab" data-data-tab="columns" data-action="data-tab">列配置</button><button type="button" role="tab" data-data-tab="rows" data-action="data-tab">示例数据</button></div>':''}<div id="data-editor-list"></div></div><aside class="data-editor-preview report-result"><h3>预览</h3><div id="data-editor-preview"></div></aside></div><div id="data-editor-error" role="alert"></div>`,btn('取消','close')+btn('保存配置','data-editor-save','check',true));
  dataEditorDraft={component:clone(component),kind,config:clone(config),reportId:state.activeReportId,version:state.version,tab:'columns',dataPage:0};
  document.querySelector('.modal').classList.add('data-dialog');renderDataEditorList();renderDataEditorPreview();
  document.querySelector('#data-editor-list input')?.focus({preventScroll:true});
@@ -78,7 +89,13 @@ function saveDataEditor(){
 function coerceDataInput(value,format){if(format==='text')return value;if(value==='')return null;const number=Number(value);return Number.isFinite(number)?number:value;}
 document.addEventListener('input',event=>{
  const node=event.target,draft=dataEditorDraft;if(!draft)return;
- if(node.dataset.dataRoot){const key=node.dataset.dataRoot;draft.config[key]=node.type==='checkbox'?node.checked:key==='gap'?(node.value===''?NaN:Number(node.value)):key==='columns'&&node.value!=='auto'?Number(node.value):node.value;}
+ if(node.dataset.tableBorder){
+  const key=node.dataset.tableBorder;
+  if(!Object.hasOwn(TABLE_BORDER_STYLE,key))return;
+  draft.config.borderStyle||={};
+  draft.config.borderStyle[key]=node.type==='number'?node.valueAsNumber:node.value;
+ }
+ else if(node.dataset.dataRoot){const key=node.dataset.dataRoot;draft.config[key]=node.type==='checkbox'?node.checked:key==='gap'?(node.value===''?NaN:Number(node.value)):key==='columns'&&node.value!=='auto'?Number(node.value):node.value;}
  else if(node.dataset.itemField){
   const item=draft.config.items?.find(e=>e.id===node.closest('[data-entry-id]')?.dataset.entryId);if(!item)return;
   const key=node.dataset.itemField;

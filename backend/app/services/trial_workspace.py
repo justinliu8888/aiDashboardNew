@@ -138,6 +138,50 @@ class TrialWorkspace:
         self.attempts.append({"revision": self.revision_counter, "ok": False, "error": error})
         return {"revision": self.revision_counter, "ok": False, "error": error}
 
+    def attempt_pending(self, component_after: dict, supply_summary: dict | None = None) -> TrialAttempt:
+        """G4：复核待定的暂存 attempt——占用独立尝试号，不推进有效副本。
+
+        「可供复核的临时结果」与「可提交的有效结果」分离（02A §4.2）：
+        复杂候选等待复核期间只保留请求内的临时结果，复核通过后由
+        :meth:`promote` 推进有效副本。"""
+        attempt_template = copy.deepcopy(self.working_template)
+        sections = attempt_template.get("sections") or []
+        found = False
+        for i, sec in enumerate(sections):
+            if sec.get("id") == self.target_id:
+                sections[i] = copy.deepcopy(component_after)
+                found = True
+                break
+        if not found:
+            raise ValueError(f"目标组件 {self.target_id} 不在临时模板中")
+        if component_after.get("id") != self.target_id:
+            raise ValueError(f"候选 ID {component_after.get('id')} 与目标 {self.target_id} 不一致")
+        self.revision_counter += 1
+        attempt = TrialAttempt(
+            revision=self.revision_counter,
+            component_after=copy.deepcopy(component_after),
+            supply_summary=copy.deepcopy(supply_summary or {}),
+            warnings=[],
+        )
+        self.attempts.append({"revision": attempt.revision, "ok": True, "pending": True})
+        return attempt
+
+    def promote(self, attempt: TrialAttempt, supply: dict | None = None) -> TrialAttempt:
+        """复核通过后推进暂存结果为有效副本（含暂存期间构造的供数）。"""
+        attempt_template = copy.deepcopy(self.working_template)
+        sections = attempt_template.get("sections") or []
+        for i, sec in enumerate(sections):
+            if sec.get("id") == self.target_id:
+                sections[i] = copy.deepcopy(attempt.component_after)
+                break
+        self.working_template = attempt_template
+        self.last_valid = attempt
+        for record in reversed(self.attempts):
+            if record.get("revision") == attempt.revision:
+                record.pop("pending", None)
+                break
+        return attempt
+
     def export_template(self) -> dict:
         """导出当前临时完整模板（用于渲染/预览）。"""
         return copy.deepcopy(self.working_template)

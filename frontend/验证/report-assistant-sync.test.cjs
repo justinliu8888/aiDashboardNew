@@ -11,7 +11,7 @@ const waiting = () => ({ messages: [{ role: 'agent', content: '过期问题' }],
     question: { questionId: 'q-old', text: '过期问题', conditions: {} } } });
 function harness() {
   const ctx = { crypto: require('node:crypto').webcrypto, console, setTimeout, clearTimeout,
-    state: { activeReportId: 'r-1', version: 1, messages: [] }, sessionEpoch: 1,
+    state: { activeReportId: 'r-1', version: 1, messages: [] }, sessionEpoch: 1, modalEpoch: 1,
     selected: 'comp-a', inspectorActiveTab: 'component',
     document: { addEventListener() {}, querySelector() { return null; } }, window: {},
     getDesignComponent: () => ({ id: 'comp-a', title: '测试组件' }), save() {},
@@ -28,6 +28,27 @@ test('R32 同页完成后旧waiting快照不能复活问题或旧消息', async 
   gate.resolve(waiting()); await pending;
   assert.equal(c.ensureReportAssistant().component.pendingQuestion, null);
   assert.equal(c.state.messages.some(m => m.text === '过期问题'), false);
+});
+test('A 的 Apply 迟到只清 A 的草案并保留 B 的弹窗', async () => {
+  const c = harness(), commit = deferred();
+  c.getDesignComponent = id => ({ id, title: id });
+  const a = c.componentThread('comp-a'), b = c.componentThread('comp-b');
+  a.pending = { id: 'p-a', revision: 1, baseVersion: 1, targetId: 'comp-a', reportId: 'r-1' };
+  const bDraft = b.pending = { id: 'p-b', revision: 1, baseVersion: 1, targetId: 'comp-b', reportId: 'r-1' };
+  c.window.__assistantApplyContext = { proposalId: 'p-a', revision: 1, baseVersion: 1, verified: true };
+  c.applyProposalDraft = () => commit.promise;
+  c.fetchReportState = async () => ({ version: 2 });
+  c.applyServerReportState = view => { c.state.version = view.version; };
+  let closed = false;
+  c.close = () => { closed = true; }; c.render = () => {}; c.step = 1;
+  const apply = c.applyDisplayAssistantDraft('p-a');
+  vm.runInContext("selected='comp-b'; selectionEpoch++; modalEpoch++", c);
+  commit.resolve({ changed: true, appliedVersion: 2 }); await apply;
+  assert.equal(a.pending, null);
+  assert.equal(b.pending, bDraft);
+  assert.equal(b.messages.length, 0);
+  assert.equal(closed, false);
+  assert.equal(c.state.version, 2);
 });
 test('R32 旧同步不得覆盖先返回的新同步', async () => {
   const c = harness(), old = deferred(), fresh = deferred(); let calls = 0;

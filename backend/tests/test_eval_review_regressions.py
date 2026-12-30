@@ -112,7 +112,10 @@ def test_custom_structure_rejected_in_same_entry(env):
     overlap["sections"][0]["custom"]["items"][0]["layout"] = {"x": 0, "y": 0, "w": 3, "h": 1}
     outcome2 = asyncio.run(svc.execute(overlap["sections"][0]))
     assert not outcome2.ok
-    assert any("重叠" in i.message or "超出" in i.message for i in outcome2.issues)
+    # 20261227 断言修正：布局冲突提示已升级为精确消息（指出冲突双方 id
+    # 与矩形、半开矩形贴边合法语义），旧的「重叠/超出」关键词不再出现。
+    assert any("相交" in i.message for i in outcome2.issues), \
+        [(i.path, i.message) for i in outcome2.issues]
 
 
 def free_port() -> int:
